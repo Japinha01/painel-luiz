@@ -105,7 +105,7 @@ details.cfg code{background:var(--panel2);padding:1px 6px;border-radius:6px;colo
         <li>Abra <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a> e crie um projeto.</li>
         <li>Em <b>APIs e serviços → Biblioteca</b>, ative <code>YouTube Data API v3</code> e <code>YouTube Analytics API</code>.</li>
         <li>Em <b>Tela de consentimento OAuth</b>: tipo <i>Externo</i>, preencha nome e e-mail, e em <b>Usuários de teste</b> adicione o e-mail dono do canal.</li>
-        <li>Em <b>Credenciais → Criar credenciais → ID do cliente OAuth → Aplicativo da Web</b>. Em <b>Origens JavaScript autorizadas</b> coloque o endereço deste site (ex.: <code id="origem-atual">https://seusite.com</code>).</li>
+        <li>Em <b>Credenciais → Criar credenciais → ID do cliente OAuth → Aplicativo da Web</b>. Em <b>Origens JavaScript autorizadas</b> coloque <code id="origem-atual">https://seusite.com</code> e em <b>URIs de redirecionamento autorizados</b> coloque <code id="retorno-atual">https://seusite.com/</code> (exatamente assim).</li>
         <li>Copie o <b>ID do cliente</b> e cole acima.</li>
       </ol>
     </details>
@@ -271,7 +271,8 @@ function entrar() {
   mostrarErro('#erro-entrada', '');
   if (!clientId()) { $('#cfg-box').open = true; mostrarErro('#erro-entrada', 'Falta configurar o ID do cliente do Google (abra "Configuração" abaixo).'); return; }
   if (location.protocol === 'file:') { mostrarErro('#erro-entrada', 'O login do Google não funciona abrindo o arquivo direto. Publique o site (ex.: Vercel) ou rode um servidor local.'); return; }
-  if (!window.google?.accounts?.oauth2) { mostrarErro('#erro-entrada', 'O login do Google ainda está carregando. Tente de novo em alguns segundos.'); return; }
+  // Login na própria página (sem pop-up): funciona em celular, navegador de apps e com bloqueador de pop-up.
+  if (localStorage.getItem('yt_login_popup') !== '1' || !window.google?.accounts?.oauth2) { entrarRedirecionando(); return; }
   const cli = google.accounts.oauth2.initTokenClient({
     client_id: clientId(), scope: ESCOPOS,
     callback: (r) => {
@@ -280,9 +281,36 @@ function entrar() {
       sessionStorage.setItem('yt_tok', JSON.stringify({t: token, ate: Date.now() + (r.expires_in - 60) * 1000}));
       demo = false; abrirPainel();
     },
-    error_callback: (e) => mostrarErro('#erro-entrada', 'Login cancelado ou bloqueado: ' + (e.message || e.type))
+    error_callback: (e) => { if (e.type === 'popup_failed_to_open') entrarRedirecionando(); else mostrarErro('#erro-entrada', 'Login cancelado: ' + (e.message || e.type)); }
   });
   cli.requestAccessToken({prompt: ''});
+}
+
+const enderecoRetorno = () => location.origin + location.pathname;
+function entrarRedirecionando() {
+  const estado = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  sessionStorage.setItem('yt_estado', estado);
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+    client_id: clientId(), redirect_uri: enderecoRetorno(), response_type: 'token', scope: ESCOPOS,
+    include_granted_scopes: 'true', state: estado, prompt: 'select_account'
+  });
+}
+function voltaDoGoogle() {
+  if (!location.hash.includes('access_token=') && !location.hash.includes('error=')) return false;
+  const p = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname + location.search);
+  const esperado = sessionStorage.getItem('yt_estado'); sessionStorage.removeItem('yt_estado');
+  if (p.get('error')) {
+    const e = p.get('error');
+    mostrarErro('#erro-entrada', e === 'access_denied' ? 'Login cancelado. Se aparecer "acesso bloqueado", o e-mail do canal precisa estar em "Usuários de teste" no Google Cloud.' : 'O Google recusou o login: ' + e);
+    return false;
+  }
+  if (!esperado || p.get('state') !== esperado) { mostrarErro('#erro-entrada', 'Resposta de login inválida. Tente entrar de novo.'); return false; }
+  const escopos = p.get('scope') || '';
+  if (!escopos.includes('yt-analytics.readonly')) { mostrarErro('#erro-entrada', 'Para o painel funcionar, marque as duas permissões do YouTube na tela do Google e entre de novo.'); return false; }
+  token = p.get('access_token');
+  sessionStorage.setItem('yt_tok', JSON.stringify({t: token, ate: Date.now() + ((+p.get('expires_in') || 3600) - 60) * 1000}));
+  demo = false; abrirPainel(); return true;
 }
 
 function sair() {
@@ -696,9 +724,12 @@ function alertaRapido(t) { const el = document.createElement('div'); el.textCont
 
 /* ---------------- Início ---------------- */
 $('#origem-atual').textContent = location.origin.startsWith('http') ? location.origin : 'https://seusite.com';
+$('#retorno-atual').textContent = location.origin.startsWith('http') ? enderecoRetorno() : 'https://seusite.com/';
 $('#cfg-client').value = clientId();
 if (CLIENT_ID_FIXO) $('#cfg-box').classList.add('hidden');
-try { const s = JSON.parse(sessionStorage.getItem('yt_tok') || 'null'); if (s && s.ate > Date.now()) { token = s.t; abrirPainel(); } } catch {}
+if (!voltaDoGoogle()) {
+  try { const s = JSON.parse(sessionStorage.getItem('yt_tok') || 'null'); if (s && s.ate > Date.now()) { token = s.t; abrirPainel(); } } catch {}
+}
 if (new URLSearchParams(location.search).has('demo')) { demo = true; abrirPainel(); }
 </script>
 </body>
