@@ -135,6 +135,7 @@ details.cfg code{background:var(--panel2);padding:1px 6px;border-radius:6px;colo
       <button class="tab" data-tab="retencao">Retenção</button>
       <button class="tab" data-tab="publico">Tráfego</button>
       <button class="tab" data-tab="ab">Testes A/B</button>
+      <button class="tab" data-tab="claude">🤖 Claude</button>
     </nav>
 
     <!-- Visão geral -->
@@ -212,6 +213,33 @@ details.cfg code{background:var(--panel2);padding:1px 6px;border-radius:6px;colo
         </form>
         <ul class="insights" id="ab-resumo" style="margin-bottom:12px"></ul>
         <div class="scroll"><table id="tb-ab"><thead><tr><th>Data</th><th>Vídeo</th><th>Teste</th><th>A</th><th>B</th><th class="n">A %</th><th class="n">B %</th><th>Vencedor</th><th>Aprendizado</th><th></th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- Claude -->
+    <div data-pane="claude" class="grid hidden">
+      <div class="card">
+        <h2>Mandar os dados para o Claude</h2>
+        <p class="sub">Gera um relatório com tudo do período escolhido — resumo, dia a dia, todos os vídeos, temas, formatos, tráfego, retenção e testes A/B — já com as instruções de análise. Depois é só colar numa conversa com o Claude (ou anexar o arquivo) e perguntar o que quiser.</p>
+        <div class="row" style="margin-bottom:10px">
+          <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="cl-ret" checked> Incluir retenção dos 10 melhores vídeos</label>
+          <select id="cl-foco" aria-label="Foco da análise">
+            <option value="geral">Análise geral + plano de ação</option>
+            <option value="ideias">Ideias de próximos vídeos</option>
+            <option value="titulos">Títulos e thumbnails para testar</option>
+            <option value="retencao">Como melhorar retenção</option>
+          </select>
+          <button class="btn pri" id="cl-gerar">Gerar relatório</button>
+        </div>
+        <div class="row hidden" id="cl-acoes" style="margin-bottom:10px">
+          <button class="btn pri" id="cl-copiar-abrir">Copiar e abrir o Claude</button>
+          <button class="btn" id="cl-copiar">Copiar</button>
+          <button class="btn" id="cl-md">Baixar .md</button>
+          <button class="btn" id="cl-json">Baixar dados .json</button>
+          <span class="sub" id="cl-tam" style="margin:0"></span>
+        </div>
+        <textarea id="cl-texto" readonly class="hidden" style="width:100%;height:340px;font:12px/1.4 ui-monospace,Consolas,monospace"></textarea>
+        <p class="sub" style="margin-top:10px">Dica: se o texto for grande demais para colar, use <b>Baixar .md</b> e anexe o arquivo na conversa. Num Projeto do Claude, anexe nos arquivos do projeto e todo chat lá dentro já conhece o canal.</p>
       </div>
     </div>
 
@@ -659,6 +687,74 @@ function abRender() {
   $('#ab-resumo').innerHTML = R.map((t) => `<li>${t}</li>`).join('');
 }
 
+/* ---------------- Relatório para o Claude ---------------- */
+const FOCOS = {
+  geral: 'Faça uma análise completa do canal: o que está funcionando, o que não está, padrões entre os vídeos de melhor e pior nota (tema, formato, duração, título), e termine com um plano de ação concreto para as próximas 2 semanas (5 a 8 itens, do mais ao menos importante).',
+  ideias: 'Com base nos temas, títulos e métricas que mais funcionaram, sugira 15 ideias de próximos vídeos (Shorts verticais com informação na tela), cada uma com título, gancho dos 2 primeiros segundos e por que deve funcionar segundo os dados.',
+  titulos: 'Analise os títulos dos vídeos com melhor e pior desempenho e sugira, para os 5 vídeos com mais "potencial escondido" (boa retenção, poucas views), 3 títulos e 2 ideias de thumbnail cada para testar no "Testar e comparar". Use também os aprendizados dos testes A/B registrados.',
+  retencao: 'Foque na retenção: compare as curvas, aponte onde o público sai, o que os vídeos com melhor % assistida têm em comum, e dê recomendações práticas de roteiro e edição (gancho, ritmo, texto na tela, final em loop).'
+};
+const md = (s) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').trim();
+const br = (d) => (d ? d.split('-').reverse().join('/') : '—');
+function tabelaMd(cab, linhas) { return `| ${cab.join(' | ')} |\n| ${cab.map(() => '---').join(' | ')} |\n` + linhas.map((l) => `| ${l.join(' | ')} |`).join('\n'); }
+
+async function gerarRelatorio() {
+  const d = dados, vs = d.vs, t = d.tot, a = d.totAnt;
+  const liq = (o) => (o.subscribersGained || 0) - (o.subscribersLost || 0);
+  const v = (x, y) => { const p = variacao(x, y); return p == null ? '—' : (p >= 0 ? '+' : '') + n1(p) + '%'; };
+  const S = [];
+  S.push(`# Relatório do canal "${md(d.canal.nome)}" — YouTube`);
+  S.push(`Período: **${br(d.ini)} a ${br(d.fim)}** (${d.dias} dias), comparado com os ${d.dias} dias anteriores. Gerado em ${new Date().toLocaleString('pt-BR')}.${demo ? '\n\n> ⚠️ DADOS DE DEMONSTRAÇÃO (inventados).' : ''}`);
+  S.push(`## Pedido para o Claude\nVocê é um analista de crescimento de canais do YouTube. O canal é sobre **finanças e contabilidade**, principalmente **Shorts verticais com informações na tela**. Use só os dados abaixo (não invente números) e explique em português simples, como para quem não é técnico.\n\n${FOCOS[$('#cl-foco').value]}`);
+  S.push(`## Canal\n- Inscritos: ${n0(d.canal.inscritos)}\n- Vídeos publicados: ${n0(d.canal.videos)}\n- Views totais (desde sempre): ${n0(d.canal.total)}`);
+  S.push('## Resumo do período\n' + tabelaMd(['Métrica', 'Período atual', 'Período anterior', 'Variação'], [
+    ['Visualizações', n0(t.views), n0(a.views), v(t.views, a.views)],
+    ['Horas assistidas', n0(t.estimatedMinutesWatched / 60), n0(a.estimatedMinutesWatched / 60), v(t.estimatedMinutesWatched, a.estimatedMinutesWatched)],
+    ['Inscritos ganhos', n0(t.subscribersGained), n0(a.subscribersGained), v(t.subscribersGained, a.subscribersGained)],
+    ['Inscritos perdidos', n0(t.subscribersLost), n0(a.subscribersLost), v(t.subscribersLost, a.subscribersLost)],
+    ['Inscritos líquidos', n0(liq(t)), n0(liq(a)), v(liq(t), liq(a))],
+    ['% média assistida', n1(t.averageViewPercentage) + '%', n1(a.averageViewPercentage) + '%', v(t.averageViewPercentage, a.averageViewPercentage)],
+    ['Duração média assistida', mmss(t.averageViewDuration), mmss(a.averageViewDuration), v(t.averageViewDuration, a.averageViewDuration)],
+    ['Curtidas', n0(t.likes), n0(a.likes), v(t.likes, a.likes)],
+    ['Compartilhamentos', n0(t.shares), n0(a.shares), v(t.shares, a.shares)],
+    ['Comentários', n0(t.comments), n0(a.comments), v(t.comments, a.comments)]]));
+  if (d.formato.length) S.push('## Por formato\n' + tabelaMd(['Formato', 'Views', 'Horas', '% assistida', 'Inscritos'], d.formato.map((f) => [FORMATOS[f.creatorContentType] || f.creatorContentType, n0(f.views), n0(f.estimatedMinutesWatched / 60), n1(f.averageViewPercentage) + '%', n0(f.subscribersGained)])));
+  const tv = d.trafego.reduce((s, x) => s + x.views, 0) || 1;
+  S.push('## Fontes de tráfego\n' + tabelaMd(['Fonte', 'Views', '% do total'], d.trafego.map((x) => [FONTES[x.insightTrafficSourceType] || x.insightTrafficSourceType, n0(x.views), n1(x.views / tv * 100) + '%'])));
+  S.push('## Todos os vídeos com views no período\nNota 0–100 = posição relativa entre os vídeos do período: views 35%, % assistida 30%, inscritos por mil views 20%, compartilhamentos por mil 15%.\n\n' + tabelaMd(
+    ['#', 'Título', 'ID', 'Formato', 'Tema', 'Publicado', 'Duração', 'Views', '% assist.', 'Dur. média', 'Inscritos', 'Inscr./mil', 'Curtidas', 'Compart.', 'Coment.', 'CTR', 'Nota'],
+    vs.map((x) => [x.pos, md(x.titulo), x.id, x.short ? 'Short' : 'Longo', x.tema, br(x.publicado), mmss(x.dur), n0(x.views), n1(x.pct) + '%', mmss(x.avd), n0(x.subs), n1(x.subs1k), n0(x.likes), n0(x.shares), n0(x.comments), x.ctr == null ? '—' : n1(x.ctr) + '%', x.nota])));
+  S.push('## Por tema (pelas palavras do título)\n' + tabelaMd(['Tema', 'Vídeos', 'Mediana de views', '% média assistida'], agrupaTema(vs).map((x) => [x.tema, x.n, n0(x.med), n1(x.pct) + '%'])));
+  const g = DIAS.map(() => []); vs.forEach((x) => { if (x.publicado) g[new Date(x.publicado + 'T12:00:00Z').getUTCDay()].push(x.views); });
+  S.push('## Dia da semana de publicação\n' + tabelaMd(['Dia', 'Vídeos', 'Mediana de views'], [1, 2, 3, 4, 5, 6, 0].map((i) => [DIAS[i], g[i].length, n0(mediana(g[i]))])));
+  S.push('## Dia a dia\n' + tabelaMd(['Data', 'Views', 'Horas', 'Inscritos +', 'Inscritos −'], d.diario.map((x) => [br(x.day), n0(x.views), n1(x.estimatedMinutesWatched / 60), n0(x.subscribersGained), n0(x.subscribersLost)])));
+  if ($('#cl-ret').checked) {
+    const top = vs.slice(0, 10), linhas = [];
+    for (let i = 0; i < top.length; i++) {
+      $('#cl-gerar').textContent = `Retenção ${i + 1}/${top.length}…`;
+      try {
+        const {curva} = demo ? retencaoDemo(top[i]) : await retencaoReal(top[i].id);
+        if (!curva.length) { linhas.push([md(top[i].titulo), 'sem curva (poucas views)', '', '', '', '', '', '']); continue; }
+        const em = (p) => { const c = curva.reduce((m, q) => (Math.abs(q.elapsedVideoTimeRatio - p) < Math.abs(m.elapsedVideoTimeRatio - p) ? q : m)); return n0(c.audienceWatchRatio * 100) + '%'; };
+        let q = {i: 0, d: 0}; for (let k = 4; k < curva.length; k++) { const dd = curva[k - 1].audienceWatchRatio - curva[k].audienceWatchRatio; if (dd > q.d) q = {i: k, d: dd}; }
+        linhas.push([md(top[i].titulo), em(0.1), em(0.25), em(0.5), em(0.75), em(1), `${mmss(curva[q.i].elapsedVideoTimeRatio * top[i].dur)} (${n0(curva[q.i].elapsedVideoTimeRatio * 100)}%)`, n1(mediana(curva.map((c) => c.relativeRetentionPerformance)) * 100)]);
+      } catch (e) { linhas.push([md(top[i].titulo), 'erro: ' + md(e.message), '', '', '', '', '', '']); }
+    }
+    S.push('## Retenção dos 10 vídeos de maior nota\nPúblico ainda assistindo em cada ponto do vídeo (passa de 100% quando revêem em loop). "vs parecidos": 0–100, 50 = média de vídeos de duração parecida no YouTube.\n\n' + tabelaMd(['Vídeo', '10%', '25%', '50%', '75%', 'Fim', 'Maior queda em', 'vs parecidos'], linhas));
+  }
+  const ab = abLer();
+  S.push('## Testes A/B registrados (Testar e comparar)\n' + (ab.length ? tabelaMd(['Data', 'Vídeo', 'Teste', 'Variante A', 'Variante B', 'A %', 'B %', 'Vencedor', 'Aprendizado'], ab.map((x) => [br(x.data), md(x.titulo), x.tipo, md(x.a), md(x.b), n1(x.pa), n1(x.pb), x.pa === x.pb ? 'Empate' : x.pa > x.pb ? 'A' : 'B', md(x.nota)])) : 'Nenhum teste registrado ainda.'));
+  S.push('## Observações sobre os dados\n- Fonte: YouTube Analytics API e YouTube Data API (o YouTube leva 1–2 dias para fechar os números).\n- CTR e impressões só aparecem se o CSV do Studio foi juntado no painel; a API não fornece.\n- "Short" = vídeo de até 3 minutos.');
+  $('#cl-gerar').textContent = 'Gerar relatório';
+  return S.join('\n\n') + '\n';
+}
+const baixar = (nome, texto, tipo) => { const el = document.createElement('a'); el.href = URL.createObjectURL(new Blob([texto], {type: tipo})); el.download = nome; el.click(); setTimeout(() => URL.revokeObjectURL(el.href), 5000); };
+const nomeArq = (ext) => `relatorio-${(dados.canal.nome || 'canal').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').toLowerCase()}-${dados.fim}.${ext}`;
+async function copiar(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; }
+  catch { const ta = $('#cl-texto'); ta.select(); return document.execCommand('copy'); }
+}
+
 /* ---------------- Navegação ---------------- */
 function trocarAba(nome) {
   $$('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === nome));
@@ -719,6 +815,21 @@ $('#ab-imp').onchange = async (e) => {
   catch { mostrarErro('#erro-painel', 'Arquivo de testes inválido.'); }
   e.target.value = '';
 };
+$('#cl-gerar').onclick = async () => {
+  if (!dados) return;
+  const b = $('#cl-gerar'); b.disabled = true;
+  try {
+    const txt = await gerarRelatorio();
+    $('#cl-texto').value = txt; $('#cl-texto').classList.remove('hidden'); $('#cl-acoes').classList.remove('hidden');
+    $('#cl-tam').textContent = `${n0(txt.length)} caracteres · ${dados.vs.length} vídeos`;
+  } catch (e) { mostrarErro('#erro-painel', 'Não consegui gerar o relatório: ' + e.message); }
+  b.disabled = false; b.textContent = 'Gerar relatório';
+};
+$('#cl-copiar').onclick = async () => alertaRapido((await copiar($('#cl-texto').value)) ? 'Copiado! Cole numa conversa com o Claude.' : 'Não consegui copiar — selecione o texto e copie.');
+$('#cl-copiar-abrir').onclick = async () => { const ok = await copiar($('#cl-texto').value); window.open('https://claude.ai/new', '_blank', 'noopener'); alertaRapido(ok ? 'Copiado! Cole (Ctrl+V) na conversa nova.' : 'Copie o texto manualmente.'); };
+$('#cl-md').onclick = () => baixar(nomeArq('md'), $('#cl-texto').value, 'text/markdown');
+$('#cl-json').onclick = () => baixar(nomeArq('json'), JSON.stringify({canal: dados.canal, periodo: {inicio: dados.ini, fim: dados.fim, dias: dados.dias}, resumo: dados.tot, resumoAnterior: dados.totAnt, diario: dados.diario, formatos: dados.formato, trafego: dados.trafego,
+  videos: dados.vs.map(({thumb, ...x}) => x), testesAB: abLer()}, null, 2), 'application/json');
 $('#cfg-salvar').onclick = () => { const v = $('#cfg-client').value.trim(); if (!/\.apps\.googleusercontent\.com$/.test(v)) { mostrarErro('#erro-entrada', 'Esse não parece um ID do cliente (termina em .apps.googleusercontent.com).'); return; } localStorage.setItem('yt_client_id', v); mostrarErro('#erro-entrada', ''); $('#cfg-box').open = false; alertaRapido('ID salvo. Agora clique em "Entrar com Google".'); };
 function alertaRapido(t) { const el = document.createElement('div'); el.textContent = t; el.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2ecc8f;color:#062014;padding:10px 16px;border-radius:10px;font-weight:600;z-index:9'; document.body.append(el); setTimeout(() => el.remove(), 3000); }
 
