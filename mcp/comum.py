@@ -1,0 +1,129 @@
+"""Partes compartilhadas: credenciais OAuth e chamadas às APIs do YouTube (só leitura)."""
+import json, os, time
+from pathlib import Path
+import urllib.error, urllib.parse, urllib.request
+
+try:  # mensagens de erro chegam ao Claude (em vez de "Error executing tool")
+    from mcp.server.mcpserver.exceptions import ToolError
+except ImportError:  # usado pelo autorizar.py sem o pacote mcp
+    ToolError = RuntimeError
+
+PASTA = Path(os.environ.get("YT_MCP_PASTA", Path(__file__).parent))
+CLIENTE = PASTA / "client_secret.json"   # baixado do Google Cloud Console
+TOKEN = PASTA / "token.json"             # criado pelo autorizar.py
+ESCOPOS = [
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+]
+DATA_API = "https://www.googleapis.com/youtube/v3"
+ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2/reports"
+
+
+def ler_cliente() -> dict:
+    # No servidor (VPS) as credenciais vêm de variáveis de ambiente (arquivo .env)
+    if os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"):
+        return {"client_id": os.environ["GOOGLE_CLIENT_ID"], "client_secret": os.environ["GOOGLE_CLIENT_SECRET"]}
+    if not CLIENTE.exists():
+        raise ToolError(f"Falta {CLIENTE.name}. Veja o passo 1 do README.")
+    dados = json.loads(CLIENTE.read_text())
+    return dados.get("installed") or dados.get("web") or dados
+
+
+class YouTube:
+    def __init__(self):
+        self.salvar = False
+        if os.environ.get("YT_REFRESH_TOKEN"):
+            self.tok = {"refresh_token": os.environ["YT_REFRESH_TOKEN"]}
+        elif TOKEN.exists():
+            self.tok = json.loads(TOKEN.read_text())
+            self.salvar = True
+        else:
+            raise ToolError("Falta a autorização do canal. Rode `python autorizar.py` uma vez (README).")
+
+    # ---------- autenticação ----------
+    def _access_token(self) -> str:
+        if self.tok.get("access_token") and self.tok.get("expira_em", 0) > time.time() + 60:
+            return self.tok["access_token"]
+        cli = ler_cliente()
+        novo = post_form("https://oauth2.googleapis.com/token", {
+            "client_id": cli["client_id"], "client_secret": cli["client_secret"],
+            "refresh_token": self.tok["refresh_token"], "grant_type": "refresh_token",
+        })
+        self.tok["access_token"] = novo["access_token"]
+        self.tok["expira_em"] = time.time() + int(novo.get("expires_in", 3600))
+        if self.salvar:
+            TOKEN.write_text(json.dumps(self.tok, indent=2))
+        return self.tok["access_token"]
+
+    def _get(self, url: str, params: dict) -> dict:
+        params = {k: v for k, v in params.items() if v not in (None, "")}
+        req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}",
+                                     headers={"Authorization": f"Bearer {self._access_token()}"})
+        return _abrir(req)
+
+    # ---------- Data API ----------
+    def canal(self) -> dict:
+        d = self._get(f"{DATA_API}/channels", {"part": "snippet,statistics,contentDetails", "mine": "true"})
+        if not d.get("items"):
+            raise ToolError("Nenhum canal nesta conta Google.")
+        return d["items"][0]
+
+    def videos_recentes(self, limite: int = 50) -> list[dict]:
+        uploads = self.canal()["contentDetails"]["relatedPlaylists"]["uploads"]
+        ids, token = [], None
+        while len(ids) < limite:
+            d = self._get(f"{DATA_API}/playlistItems", {"part": "contentDetails", "playlistId": uploads,
+                                                        "maxResults": 50, "pageToken": token})
+            ids += [i["contentDetails"]["videoId"] for i in d.get("items", [])]
+            token = d.get("nextPageToken")
+            if not token:
+                break
+        return self.detalhes(ids[:limite])
+
+    def detalhes(self, ids: list[str]) -> list[dict]:
+        out = []
+        for i in range(0, len(ids), 50):
+            d = self._get(f"{DATA_API}/videos", {"part": "snippet,contentDetails,statistics", "id": ",".join(ids[i:i + 50])})
+            out += d.get("items", [])
+        return out
+
+    # ---------- Analytics API ----------
+    def relatorio(self, inicio: str, fim: str, metricas: str, dimensoes: str | None = None,
+                  filtros: str | None = None, ordenar: str | None = None, limite: int | None = None) -> list[dict]:
+        d = self._get(ANALYTICS_API, {"ids": "channel==MINE", "startDate": inicio, "endDate": fim,
+                                      "metrics": metricas, "dimensions": dimensoes, "filters": filtros,
+                                      "sort": ordenar, "maxResults": limite})
+        cols = [c["name"] for c in d.get("columnHeaders", [])]
+        return [dict(zip(cols, linha)) for linha in d.get("rows", [])]
+
+
+def _abrir(req) -> dict:
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        corpo = e.read().decode(errors="replace")
+        try:
+            msg = json.loads(corpo)["error"]
+            msg = msg.get("message", msg) if isinstance(msg, dict) else msg
+        except Exception:
+            msg = corpo[:300]
+        raise ToolError(f"Google API {e.code}: {msg}") from None
+    except urllib.error.URLError as e:
+        raise ToolError(f"Sem conexão com o Google: {e.reason}") from None
+
+
+def post_form(url: str, dados: dict) -> dict:
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(dados).encode(),
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
+    return _abrir(req)
+
+
+def segundos_iso(dur: str) -> int:
+    """PT1M5S -> 65"""
+    import re
+    m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", dur or "")
+    if not m:
+        return 0
+    d, h, mi, s = (int(x or 0) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + s

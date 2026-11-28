@@ -1,0 +1,187 @@
+"""MCP do YouTube (só leitura) para acompanhar métricas de um canal.
+
+Uso local (Claude Desktop / Claude Code):   python servidor.py
+Uso remoto (conector personalizado no claude.ai):
+    MCP_TRANSPORTE=http MCP_SEGREDO=<texto-longo-aleatório> MCP_HOST_PUBLICO=meu-mcp.exemplo.com python servidor.py
+    -> URL do conector: https://meu-mcp.exemplo.com/<MCP_SEGREDO>/mcp
+"""
+import datetime as dt
+import os
+import statistics
+
+from mcp.server.mcpserver import MCPServer
+
+from comum import ToolError, YouTube, segundos_iso
+
+mcp = MCPServer(
+    name="youtube-metricas",
+    instructions=(
+        "Ferramentas só de leitura para o canal do YouTube autorizado. Datas no formato AAAA-MM-DD. "
+        "Impressões e CTR de miniatura NÃO existem na YouTube Analytics API: para isso use o CSV do Studio. "
+        "Resultados de testes A/B (Testar e comparar) também só aparecem no Studio."
+    ),
+)
+_yt: YouTube | None = None
+
+
+def yt() -> YouTube:
+    global _yt
+    if _yt is None:
+        _yt = YouTube()
+    return _yt
+
+
+def _periodo(inicio: str | None, fim: str | None, dias: int = 28) -> tuple[str, str]:
+    try:
+        f = dt.date.fromisoformat(fim) if fim else dt.date.today() - dt.timedelta(days=1)
+        i = dt.date.fromisoformat(inicio) if inicio else f - dt.timedelta(days=dias - 1)
+    except ValueError:
+        raise ToolError("Datas devem estar no formato AAAA-MM-DD.") from None
+    if i > f:
+        raise ToolError("A data de início precisa ser antes da data de fim.")
+    return i.isoformat(), f.isoformat()
+
+
+def _titulos(ids: list[str]) -> dict[str, dict]:
+    out = {}
+    for v in yt().detalhes(ids):
+        seg = segundos_iso(v["contentDetails"].get("duration", ""))
+        out[v["id"]] = {"titulo": v["snippet"]["title"], "publicado": v["snippet"]["publishedAt"][:10], "duracao_s": seg}
+    return out
+
+
+@mcp.tool(description="Dados gerais do canal: nome, inscritos, views totais e número de vídeos.")
+def canal_resumo() -> dict:
+    c = yt().canal()
+    s = c["statistics"]
+    return {"canal": c["snippet"]["title"], "id": c["id"], "inscritos": int(s.get("subscriberCount", 0)),
+            "views_totais": int(s.get("viewCount", 0)), "videos": int(s.get("videoCount", 0))}
+
+
+@mcp.tool(description="Lista os vídeos mais recentes com views, curtidas, comentários, duração e se parece Short (≤ 3 min).")
+def listar_videos(limite: int = 30) -> list[dict]:
+    limite = max(1, min(limite, 200))
+    out = []
+    for v in yt().videos_recentes(limite):
+        st, seg = v.get("statistics", {}), segundos_iso(v["contentDetails"].get("duration", ""))
+        out.append({"id": v["id"], "titulo": v["snippet"]["title"], "publicado": v["snippet"]["publishedAt"][:10],
+                    "duracao_s": seg, "short": seg <= 180, "views": int(st.get("viewCount", 0)),
+                    "curtidas": int(st.get("likeCount", 0)), "comentarios": int(st.get("commentCount", 0))})
+    return out
+
+
+@mcp.tool(description="Métricas do canal dia a dia: views, minutos assistidos, duração média, inscritos ganhos e perdidos, curtidas e compartilhamentos. Padrão: últimos 28 dias.")
+def metricas_diarias(inicio: str | None = None, fim: str | None = None) -> list[dict]:
+    i, f = _periodo(inicio, fim)
+    return yt().relatorio(i, f, "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost,likes,shares",
+                          dimensoes="day", ordenar="day")
+
+
+@mcp.tool(description="Métricas por vídeo no período (views, minutos, duração média, % média assistida, inscritos, curtidas, comentários, compartilhamentos), com título. Padrão: últimos 28 dias.")
+def metricas_por_video(inicio: str | None = None, fim: str | None = None, limite: int = 50) -> list[dict]:
+    i, f = _periodo(inicio, fim)
+    linhas = yt().relatorio(i, f, "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,likes,comments,shares",
+                            dimensoes="video", ordenar="-views", limite=max(1, min(limite, 200)))
+    info = _titulos([l["video"] for l in linhas])
+    return [{**info.get(l["video"], {}), **l} for l in linhas]
+
+
+@mcp.tool(description="Ranking dos melhores vídeos do período por uma nota 0–100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views). Padrão: últimos 90 dias.")
+def melhores_videos(inicio: str | None = None, fim: str | None = None, top: int = 10) -> list[dict]:
+    i, f = _periodo(inicio, fim, dias=90)
+    vs = metricas_por_video(i, f, limite=200)
+    for v in vs:
+        mil = (v["views"] or 0) / 1000 or 1
+        v["inscritos_por_mil"] = round(v["subscribersGained"] / mil, 2)
+        v["compart_por_mil"] = round(v["shares"] / mil, 2)
+
+    def pos(chave):
+        vals = sorted(v[chave] for v in vs)
+        return lambda x: 0.5 if len(vals) < 2 else sum(y < x for y in vals) / (len(vals) - 1)
+
+    pv, pp, pi, pc = pos("views"), pos("averageViewPercentage"), pos("inscritos_por_mil"), pos("compart_por_mil")
+    for v in vs:
+        v["nota"] = round(100 * (0.35 * pv(v["views"]) + 0.30 * pp(v["averageViewPercentage"])
+                                 + 0.20 * pi(v["inscritos_por_mil"]) + 0.15 * pc(v["compart_por_mil"])))
+    return sorted(vs, key=lambda v: -v["nota"])[:max(1, top)]
+
+
+@mcp.tool(description="Curva de retenção de um vídeo: para cada ponto da duração (0 a 1), a fração da audiência ainda assistindo e o desempenho relativo a vídeos parecidos (0,5 = na média). Mostra onde o público sai.")
+def curva_retencao(video_id: str, inicio: str | None = None, fim: str | None = None) -> dict:
+    i, f = _periodo(inicio, fim, dias=365)
+    pts = yt().relatorio(i, f, "audienceWatchRatio,relativeRetentionPerformance", dimensoes="elapsedVideoTimeRatio",
+                         filtros=f"video=={video_id}", ordenar="elapsedVideoTimeRatio")
+    queda = None
+    for a, b in zip(pts, pts[1:]):
+        d = a["audienceWatchRatio"] - b["audienceWatchRatio"]
+        if queda is None or d > queda["queda"]:
+            queda = {"no_ponto": b["elapsedVideoTimeRatio"], "queda": round(d, 4)}
+    return {"video": video_id, "pontos": pts, "maior_queda": queda}
+
+
+@mcp.tool(description="De onde vieram as views (feed de Shorts, busca, sugeridos, externo...). Com video_id, só daquele vídeo. Padrão: últimos 28 dias.")
+def fontes_de_trafego(inicio: str | None = None, fim: str | None = None, video_id: str | None = None) -> list[dict]:
+    i, f = _periodo(inicio, fim)
+    return yt().relatorio(i, f, "views,estimatedMinutesWatched", dimensoes="insightTrafficSourceType",
+                          filtros=f"video=={video_id}" if video_id else None, ordenar="-views")
+
+
+@mcp.tool(description="Compara Shorts, vídeos longos e lives no período: views, minutos, % assistida e inscritos ganhos. Padrão: últimos 28 dias.")
+def shorts_vs_longos(inicio: str | None = None, fim: str | None = None) -> list[dict]:
+    i, f = _periodo(inicio, fim)
+    return yt().relatorio(i, f, "views,estimatedMinutesWatched,averageViewPercentage,subscribersGained",
+                          dimensoes="creatorContentType")
+
+
+@mcp.tool(description="Compara um período com o anterior de mesmo tamanho: views, minutos, inscritos líquidos, com variação %. Padrão: últimos 28 dias vs 28 anteriores.")
+def comparar_periodos(dias: int = 28) -> dict:
+    dias = max(1, min(dias, 365))
+    f = dt.date.today() - dt.timedelta(days=1)
+    i = f - dt.timedelta(days=dias - 1)
+    fa, ia = i - dt.timedelta(days=1), i - dt.timedelta(days=dias)
+    met = "views,estimatedMinutesWatched,subscribersGained,subscribersLost"
+
+    def tot(a, b):
+        r = yt().relatorio(a.isoformat(), b.isoformat(), met)
+        r = r[0] if r else {}
+        return {"views": r.get("views", 0), "minutos": r.get("estimatedMinutesWatched", 0),
+                "inscritos_liquidos": r.get("subscribersGained", 0) - r.get("subscribersLost", 0)}
+
+    atual, ant = tot(i, f), tot(ia, fa)
+    var = {k: (round((atual[k] / ant[k] - 1) * 100, 1) if ant[k] else None) for k in atual}
+    return {"atual": {"de": i.isoformat(), "ate": f.isoformat(), **atual},
+            "anterior": {"de": ia.isoformat(), "ate": fa.isoformat(), **ant}, "variacao_pct": var}
+
+
+@mcp.tool(description="Melhor dia da semana para publicar: mediana das views no dia de publicação e nos 7 dias seguintes, por dia da semana, a partir dos vídeos recentes.")
+def melhor_dia_para_postar(limite: int = 60) -> list[dict]:
+    vids = listar_videos(limite)
+    nomes = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+    grupos: dict[int, list[int]] = {}
+    for v in vids:
+        pub = dt.date.fromisoformat(v["publicado"])
+        fim = min(pub + dt.timedelta(days=7), dt.date.today() - dt.timedelta(days=1))
+        if fim < pub:
+            continue
+        r = yt().relatorio(pub.isoformat(), fim.isoformat(), "views", filtros=f"video=={v['id']}")
+        grupos.setdefault(pub.weekday(), []).append(r[0]["views"] if r else 0)
+    return [{"dia": nomes[d], "videos": len(g), "mediana_views_7d": statistics.median(g)} for d, g in sorted(grupos.items())]
+
+
+if __name__ == "__main__":
+    if os.environ.get("MCP_TRANSPORTE", "stdio") == "http":
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        segredo = os.environ.get("MCP_SEGREDO", "")
+        if len(segredo) < 24:
+            raise SystemExit("Defina MCP_SEGREDO com pelo menos 24 caracteres aleatórios: ele protege a URL do conector.")
+        host_publico = os.environ.get("MCP_HOST_PUBLICO")
+        seg = TransportSecuritySettings(
+            enable_dns_rebinding_protection=bool(host_publico),
+            allowed_hosts=[host_publico, f"{host_publico}:*"] if host_publico else [],
+            allowed_origins=["https://claude.ai", "https://claude.com"],
+        )
+        mcp.run("streamable-http", host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", 8000)),
+                streamable_http_path=f"/{segredo}/mcp", transport_security=seg, stateless_http=True)
+    else:
+        mcp.run()
