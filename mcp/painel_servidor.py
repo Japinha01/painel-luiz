@@ -205,6 +205,9 @@ def nome_canonico(n: str) -> str:
     if not n:
         return n
     chave = n.casefold()
+    for u in ler("usuarios.json", []):  # caso comum: já existe, só lê (não regrava o arquivo a cada clique)
+        if u.casefold() == chave:
+            return u
 
     def achar(lista):
         for u in lista:
@@ -215,8 +218,46 @@ def nome_canonico(n: str) -> str:
     return alterar("usuarios.json", [], achar)
 
 
+SO_SENHA_PESSOAL = os.environ.get("PAINEL_SO_SENHA_PESSOAL") == "1"  # 1 = a senha comum deixa de funcionar
+
+
+def _hash_senha(senha: str, sal: bytes | None = None) -> str:
+    sal = sal or secrets.token_bytes(16)
+    h = hashlib.pbkdf2_hmac("sha256", senha.encode(), sal, 200_000)
+    return f"pbkdf2${sal.hex()}${h.hex()}"
+
+
+def _confere_hash(senha: str, guardado: str) -> bool:
+    try:
+        _, sal, h = guardado.split("$")
+        return hmac.compare_digest(_hash_senha(senha, bytes.fromhex(sal)).split("$")[2], h)
+    except Exception:
+        return False
+
+
+def senha_pessoal(nome: str) -> dict | None:
+    """{"hash": ..., "v": n} de quem já criou senha própria; None se ainda usa a senha comum."""
+    s = ler("senhas.json", {}).get(nome.casefold())
+    return s if s and s.get("hash") else None
+
+
+def versao_senha(nome: str) -> int:
+    s = ler("senhas.json", {}).get(nome.casefold())  # a versão fica mesmo depois de zerar a senha
+    return int(s.get("v", 0)) if s else 0
+
+
+def confere_login(nome: str, senha: str) -> bool:
+    s = senha_pessoal(nome)
+    if s:  # quem tem senha própria só entra com ela
+        return _confere_hash(senha, s.get("hash", ""))
+    if SO_SENHA_PESSOAL:
+        return False
+    return hmac.compare_digest(senha.encode(), SENHA.encode())
+
+
 def assinar(nome):
-    corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + SESSAO_DIAS * 86400}).encode()).decode()
+    corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + SESSAO_DIAS * 86400,
+                                                 "v": versao_senha(nome)}).encode()).decode()
     sig = hmac.new(CHAVE, corpo.encode(), hashlib.sha256).hexdigest()
     return f"{corpo}.{sig}"
 
@@ -227,9 +268,32 @@ def ler_sessao(valor):
         if not hmac.compare_digest(sig, hmac.new(CHAVE, corpo.encode(), hashlib.sha256).hexdigest()):
             return None
         d = json.loads(base64.urlsafe_b64decode(corpo))
-        return d["n"] if d["e"] > time.time() else None
+        if d["e"] <= time.time():
+            return None
+        if int(d.get("v", 0)) != versao_senha(d["n"]):  # trocou a senha: as outras sessões saem
+            return None
+        if SO_SENHA_PESSOAL and not senha_pessoal(d["n"]):
+            return None
+        return d["n"]
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------- registro de ações
+REGISTRO_MAX = 3000
+
+
+def registrar(autor, acao, alvo="", ip=""):
+    """Guarda quem fez o quê (edições, exclusões, comentários, envios, entradas)."""
+    item = {"em": agora_iso(), "autor": txt(autor, 40), "acao": txt(acao, 60), "alvo": txt(alvo, 200), "ip": txt(ip, 45)}
+
+    def f(l):
+        l.append(item)
+        del l[:-REGISTRO_MAX]
+    try:
+        alterar("registro.json", [], f)
+    except OSError as e:
+        print("registro:", repr(e), flush=True)
 
 
 # ---------------------------------------------------------------- medição das avaliações
@@ -253,7 +317,12 @@ def medir_avaliacoes():
                     linhas = ferr.metricas_por_video(pub.isoformat(), (pub + dt.timedelta(days=dias - 1)).isoformat(), 200)
                 except ToolError:
                     return
-                r = next((l for l in linhas if l.get("video") == a["video_id"]), {})
+                r = next((l for l in linhas if l.get("video") == a["video_id"]), None)
+                if r is None:
+                    # o relatório ainda não trouxe o vídeo: tenta de novo depois; só desiste (zero) após 60 dias
+                    if pub + dt.timedelta(days=espera + 60) > hoje:
+                        continue
+                    r = {}
                 patch[chave] = {"views": r.get("views", 0), "pct": round(r.get("averageViewPercentage", 0) or 0, 1),
                                 "inscritos": r.get("subscribersGained", 0), "curtidas": r.get("likes", 0),
                                 "medido_em": hoje.isoformat()}
@@ -539,7 +608,12 @@ class Painel(BaseHTTPRequestHandler):
             partes = caminho.strip("/").split("/")[1:]
             alvo = partes[0] if partes else ""
             if alvo == "eu":
-                return self.responder(200, {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado()})
+                return self.responder(200, self.sobre_mim(nome))
+            if alvo == "senha" and metodo == "POST":
+                return self.trocar_senha(nome)
+            if alvo == "registro" and metodo == "GET":
+                itens = ler("registro.json", [])[-400:]
+                return self.responder(200, {"itens": itens[::-1]})
             if alvo == "sair" and metodo == "POST":
                 return self.responder(200, {"ok": True}, {"Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"})
             if alvo == "dados" and metodo == "GET" and len(partes) == 2 and partes[1] in FERRAMENTAS:
@@ -584,14 +658,47 @@ class Painel(BaseHTTPRequestHandler):
         nome = _formatar_nome(txt(d.get("nome"), 30))
         if not nome:
             raise ErroHTTP(400, "Diga seu nome.")
-        if not hmac.compare_digest(str(d.get("senha", "")).encode(), SENHA.encode()):
+        if not confere_login(nome, str(d.get("senha", ""))):
             _falhas[ip] = recentes + [agora]
             time.sleep(1)
-            raise ErroHTTP(401, "Senha errada.")
+            raise ErroHTTP(401, "Senha errada." if senha_pessoal(nome) or not SO_SENHA_PESSOAL
+                           else "Esse nome ainda não tem senha própria. Peça para criarem uma na VPS.")
         _falhas.pop(ip, None)
         nome = nome_canonico(nome)
-        ck = f"{COOKIE}={assinar(nome)}; Path=/; Max-Age={SESSAO_DIAS * 86400}; HttpOnly; Secure; SameSite=Lax"
-        self.responder(200, {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado()}, {"Set-Cookie": ck})
+        registrar(nome, "entrou no painel", "", ip)
+        self.responder(200, self.sobre_mim(nome), {"Set-Cookie": self.cookie(nome)})
+
+    def cookie(self, nome):
+        return f"{COOKIE}={assinar(nome)}; Path=/; Max-Age={SESSAO_DIAS * 86400}; HttpOnly; Secure; SameSite=Lax"
+
+    def sobre_mim(self, nome):
+        return {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado(),
+                "senha_propria": bool(senha_pessoal(nome))}
+
+    def trocar_senha(self, nome):
+        ip, agora = self.ip(), time.time()
+        recentes = [t for t in _falhas.get(ip, []) if agora - t < 600]
+        if len(recentes) >= 6:
+            raise ErroHTTP(429, "Muitas tentativas. Espere 10 minutos.")
+        d = self.corpo_json()
+        atual, nova = str(d.get("atual", "")), str(d.get("nova", ""))
+        if not confere_login(nome, atual):
+            _falhas[ip] = recentes + [agora]
+            time.sleep(1)
+            raise ErroHTTP(400, "A senha atual está errada.")
+        if len(nova) < 8 or len(nova) > 200:
+            raise ErroHTTP(400, "A senha nova precisa ter pelo menos 8 caracteres.")
+        if hmac.compare_digest(nova.encode(), SENHA.encode()):
+            raise ErroHTTP(400, "Escolha uma senha diferente da senha comum do painel.")
+        chave = nome.casefold()
+
+        def f(tab):
+            v = int((tab.get(chave) or {}).get("v", 0)) + 1
+            tab[chave] = {"hash": _hash_senha(nova), "v": v, "em": agora_iso()}
+        alterar("senhas.json", {}, f)
+        registrar(nome, "trocou a própria senha", "", ip)
+        # sessão nova para este aparelho; as outras sessões desta pessoa saem
+        self.responder(200, {"ok": True}, {"Set-Cookie": self.cookie(nome)})
 
     # ---- avaliações
     def avaliacoes(self, metodo, resto):
@@ -605,7 +712,10 @@ class Painel(BaseHTTPRequestHandler):
         if len(resto) == 1 and RE_ID.match(resto[0]):
             id_ = resto[0]
             if metodo == "DELETE":
+                tirada = next((x for x in ler("avaliacoes.json", []) if x.get("id") == id_), None)
                 alterar("avaliacoes.json", [], lambda l: l.__setitem__(slice(None), [x for x in l if x.get("id") != id_]))
+                if tirada:
+                    registrar(self.nome, "apagou avaliação", tirada.get("titulo", ""), self.ip())
                 return self.responder(200, {"ok": True})
             if metodo == "PATCH":
                 d = self.corpo_json()
@@ -690,6 +800,7 @@ class Painel(BaseHTTPRequestHandler):
             if not texto:
                 raise ErroHTTP(400, "Escreva a resposta.")
             r = google_escrita("POST", "comments", {"part": "snippet"}, {"snippet": {"parentId": cid, "textOriginal": texto}})
+            registrar(self.nome, "respondeu comentário", texto[:120], self.ip())
             esquecer_comentarios()
             return self.responder(200, {"ok": True, "id": r.get("id")})
         if resto[0] == "moderar":
@@ -697,12 +808,14 @@ class Painel(BaseHTTPRequestHandler):
             if not acao:
                 raise ErroHTTP(400, "Ação inválida.")
             google_escrita("POST", "comments/setModerationStatus", {"id": cid, "moderationStatus": acao})
+            registrar(self.nome, "aprovou comentário" if acao == "published" else "rejeitou comentário", cid, self.ip())
             esquecer_comentarios()
             return self.responder(200, {"ok": True})
         if d.get("do_canal"):
             google_escrita("DELETE", "comments", {"id": cid})  # comentário do próprio canal: apaga de vez
         else:
             google_escrita("POST", "comments/setModerationStatus", {"id": cid, "moderationStatus": "rejected"})  # de outra pessoa: some do vídeo
+        registrar(self.nome, "apagou comentário do canal" if d.get("do_canal") else "ocultou comentário", cid, self.ip())
         esquecer_comentarios()
         return self.responder(200, {"ok": True})
 
@@ -717,7 +830,13 @@ class Painel(BaseHTTPRequestHandler):
         if not comentarios_configurado():
             raise ErroHTTP(503, "Editar e excluir vídeos precisa da permissão de escrita na VPS (README, seção E).")
         if metodo == "DELETE" and len(resto) == 1:
+            try:
+                antes = google_escrita("GET", "videos", {"part": "snippet", "id": vid}).get("items") or []
+                titulo_antes = antes[0]["snippet"].get("title", "") if antes else ""
+            except ErroHTTP:
+                titulo_antes = ""
             google_escrita("DELETE", "videos", {"id": vid})
+            registrar(self.nome, "excluiu vídeo do YouTube", f"{titulo_antes} ({vid})".strip(), self.ip())
             alterar("agendamentos.json", [], lambda l: [x.update(status="excluido") for x in l if x.get("video_id") == vid])
             esquecer_tudo()
             return self.responder(200, {"ok": True})
@@ -755,6 +874,10 @@ class Painel(BaseHTTPRequestHandler):
                     raise ErroHTTP(400, "Escolha uma data pelo menos 15 minutos no futuro.")
                 novo_st["publishAt"] = quando.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
             r = google_escrita("PUT", "videos", {"part": "snippet,status"}, {"id": vid, "snippet": novo_sn, "status": novo_st})
+            mudou = [n for n, a, b in (("título", sn.get("title"), titulo), ("descrição", sn.get("description", ""), descricao),
+                                        ("tags", sn.get("tags", []), tags), ("visibilidade", st.get("privacyStatus"), novo_st["privacyStatus"]),
+                                        ("agendamento", st.get("publishAt"), novo_st.get("publishAt"))) if a != b]
+            registrar(self.nome, "editou vídeo", f"{titulo} ({vid})" + (f": {', '.join(mudou)}" if mudou else ""), self.ip())
             esquecer_tudo()
             sn2, st2 = r.get("snippet") or novo_sn, r.get("status") or novo_st
             # devolve o que o YouTube gravou: a listagem logo depois ainda pode vir com os dados antigos por alguns segundos
@@ -771,6 +894,7 @@ class Painel(BaseHTTPRequestHandler):
             if not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n"):
                 raise ErroHTTP(400, "Esse arquivo não é uma imagem JPG ou PNG.")
             google_escrita("POST", "thumbnails/set", {"videoId": vid}, bruto=img, tipo=tipo, base="https://www.googleapis.com/upload/youtube/v3/")
+            registrar(self.nome, "trocou miniatura", vid, self.ip())
             esquecer_tudo()
             return self.responder(200, {"ok": True})
         raise ErroHTTP(404, "Não encontrado.")
@@ -835,6 +959,7 @@ class Painel(BaseHTTPRequestHandler):
                 _marcar(item["id"], status="erro", erro="O envio foi interrompido.")
                 raise ErroHTTP(400, "O envio foi interrompido.")
             _marcar(item["id"], status="enviando")
+            registrar(self.nome, "enviou vídeo", titulo + (f" (programado para {publicar})" if publicar else ""), self.ip())
             threading.Thread(target=enviar_para_youtube, args=(item, caminho, tipo), daemon=True).start()
             return self.responder(200, {"ok": True, "id": item["id"]})
         if metodo == "DELETE" and len(resto) == 1 and RE_ID.match(resto[0]):
@@ -861,5 +986,25 @@ def main():
     srv.serve_forever()
 
 
+def cli_zerar_senha(nome):
+    """python painel_servidor.py zerar-senha "Nome": apaga a senha própria (a pessoa volta a entrar com a senha comum)."""
+    DADOS.mkdir(parents=True, exist_ok=True)
+    chave = _formatar_nome(nome).casefold()
+    def f(t):
+        s = t.get(chave)
+        if not s or not s.get("hash"):
+            return False
+        t[chave] = {"v": int(s.get("v", 0)) + 1}  # sem senha, e todas as sessões dessa pessoa saem
+        return True
+    r = alterar("senhas.json", {}, f)
+    print("Senha própria apagada." if r else "Esse nome não tinha senha própria.")
+    if r:
+        registrar("(VPS)", "zerou a senha de", _formatar_nome(nome))
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    if len(sys.argv) == 3 and sys.argv[1] == "zerar-senha":
+        cli_zerar_senha(sys.argv[2])
+    else:
+        main()

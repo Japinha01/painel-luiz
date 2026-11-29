@@ -177,9 +177,16 @@ html{color-scheme:light}
 body{margin:0;font-size:15px}
 [hidden]{display:none!important}
 img{max-width:100%}
-#login{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
-#login form{width:min(380px,100%)}
+#login,#senhaBox{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
+#login form,#senhaBox form{width:min(380px,100%)}
+#senhaBox input{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit}
 .who{font-size:.85rem;color:var(--muted)}
+button.who{border:0;background:none;cursor:pointer;padding:4px 2px;text-decoration:underline dotted;text-underline-offset:3px}
+.at-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.at-row:last-child{border-bottom:0}
+.at-row .at-what{font-weight:600}
+.at-row .at-alvo{grid-column:1/-1;color:var(--muted);font-size:.88rem;overflow-wrap:anywhere}
+.at-row .at-when{color:var(--muted);font-size:.82rem;white-space:nowrap}
 .steps{display:flex;flex-direction:column;gap:14px;margin:0;padding:0;list-style:none;counter-reset:passo}
 .steps>li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;counter-increment:passo}
 .steps>li::before{content:counter(passo);font-family:var(--f-mono);width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:.85rem}
@@ -306,6 +313,19 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   </form>
 </div>
 
+<div id="senhaBox" hidden>
+  <form class="card" id="senhaForm">
+    <span class="eyebrow" id="sbQuem">Minha senha</span>
+    <h1 style="font-size:1.4rem" id="sbTitulo">Criar senha própria</h1>
+    <p class="explain" id="sbExplica"></p>
+    <label class="field"><span class="eyebrow" id="sbAtualRot">Senha atual</span><input type="password" id="sbAtual" autocomplete="current-password" required></label>
+    <label class="field"><span class="eyebrow">Senha nova (mínimo 8)</span><input type="password" id="sbNova" minlength="8" autocomplete="new-password" required></label>
+    <label class="field"><span class="eyebrow">Repita a senha nova</span><input type="password" id="sbNova2" minlength="8" autocomplete="new-password" required></label>
+    <div class="row" style="gap:8px;justify-content:flex-start"><button class="btn primary" type="submit" id="sbBtn">Salvar</button><button class="btn" type="button" id="sbFechar">Cancelar</button></div>
+    <p class="explain" id="sbMsg"></p>
+  </form>
+</div>
+
 <div class="wrap">
   <header class="top">
     <div class="title-block">
@@ -324,7 +344,7 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
         <option value="90">Últimos 90 dias</option>
       </select>
       <button class="btn" id="refresh">Atualizar</button>
-      <span class="who" id="who"></span>
+      <button class="who" id="who" type="button" title="Minha senha"></button>
       <button class="btn" id="sair">Sair</button>
     </div>
   </header>
@@ -493,6 +513,14 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
     </div>
   </section>
   <div id="lightbox" hidden><img id="lbImg" alt="Imagem do recado"><button class="btn" id="lbClose" type="button">Fechar</button></div>
+
+  <!-- ATIVIDADE -->
+  <section id="tab-atividade" data-tab="atividade" class="grid" hidden>
+    <div class="card">
+      <div class="row"><h2>Atividade</h2><span class="explain">Quem entrou, editou, excluiu, respondeu ou enviou o quê. Fica guardado no servidor.</span></div>
+      <div id="atList"><div class="empty">Carregando…</div></div>
+    </div>
+  </section>
 
   <!-- COMENTÁRIOS -->
   <section id="tab-comentarios" data-tab="comentarios" class="grid" hidden>

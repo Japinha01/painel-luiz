@@ -134,7 +134,31 @@ PrivateTmp=true
 WantedBy=multi-user.target
 EOF
 chown -R "$USUARIO":"$USUARIO" "$APP"
+
+# backup diário da pasta dados/ (avaliações, recados, usuários, registro), guarda os últimos 14 dias
+mkdir -p /var/backups/youtube-painel
+chmod 700 /var/backups/youtube-painel
+cat > /etc/systemd/system/youtube-painel-backup.service <<EOF
+[Unit]
+Description=Backup diario dos dados do painel
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'tar -czf /var/backups/youtube-painel/dados-\$\$(date +%%F).tar.gz --exclude=envios -C $APP dados && find /var/backups/youtube-painel -name "dados-*.tar.gz" -mtime +14 -delete'
+EOF
+cat > /etc/systemd/system/youtube-painel-backup.timer <<EOF
+[Unit]
+Description=Backup diario dos dados do painel
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
 systemctl daemon-reload
+systemctl enable --now youtube-painel-backup.timer >/dev/null
 for s in youtube-mcp youtube-painel; do
   systemctl enable --now $s >/dev/null
   systemctl restart $s

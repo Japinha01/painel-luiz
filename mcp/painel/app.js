@@ -122,7 +122,7 @@ function loadAll(fresh){
 const SECOES = [
   {id:"numeros", label:"Números", abas:[["geral","Visão geral"],["videos","Vídeos",1],["audiencia","Audiência",1],["retencao","Retenção",1]]},
   {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["gerenciar","Meus vídeos"],["agendar","Agendados"],["upload","Enviar vídeo"]]},
-  {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"]]},
+  {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"],["atividade","Atividade"]]},
   {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
 ];
 const abasVisiveis = (sec) => sec.abas.filter(a => !a[2] || S.mode === "detalhado");
@@ -132,6 +132,7 @@ function irPara(id){
   S.tab = id; store.set("bc.tab", id); ultimaAba[secaoDa(id).id] = id;
   renderTabs(); render();
   if (id === "comentarios" && typeof loadComentarios === "function") loadComentarios(false);
+  if (id === "atividade" && typeof loadAtividade === "function") loadAtividade();
 }
 function botaoAba(label, ativo, comPonto, onclick){
   const b = document.createElement("button"); b.type = "button";
@@ -1708,6 +1709,31 @@ function render(){
   if (S.tab === "agendar" || S.tab === "upload") renderAgenda();
   if (S.tab === "comentarios" && !document.querySelector("#cmDetail textarea:focus")) renderComentarios();
   if (S.tab === "gerenciar") renderGerenciar();
+  if (S.tab === "atividade") renderAtividade();
+}
+
+// ---------- atividade (registro de ações) ----------
+let atItens = null, atErr = null, atKey = "";
+async function loadAtividade(){
+  try{ const j = await api("/api/registro"); atItens = j.itens || []; atErr = null; }
+  catch(e){ atErr = e; if (atItens === null) atItens = []; }
+  atKey = ""; if (S.tab === "atividade") renderAtividade();
+}
+function renderAtividade(){
+  const box = $("atList");
+  const key = (atItens ? atItens.length + "|" + (atItens[0] || {}).em : "null") + "|" + !!atErr;
+  if (key === atKey) return; atKey = key;
+  if (atErr && !(atItens && atItens.length)){ box.textContent = ""; box.appendChild(el("div","empty", errCopy(atErr))); return; }
+  if (atItens === null){ box.innerHTML = '<div class="empty">Carregando…</div>'; return; }
+  if (!atItens.length){ box.innerHTML = '<div class="empty">Nada registrado ainda.</div>'; return; }
+  box.textContent = "";
+  for (const x of atItens){
+    const r = el("div","at-row");
+    r.appendChild(el("span","at-what", (x.autor || "Alguém") + " " + (x.acao || "")));
+    r.appendChild(el("span","at-when", x.em ? new Date(x.em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"2-digit",hour:"2-digit",minute:"2-digit"}) : ""));
+    if (x.alvo) r.appendChild(el("span","at-alvo", x.alvo));
+    box.appendChild(r);
+  }
 }
 
 // ---------- eventos ----------
@@ -1736,11 +1762,42 @@ $("loginForm").addEventListener("submit", async (e) => {
   }catch(err){ $("lgMsg").textContent = errCopy(err); }
   finally{ $("lgBtn").disabled = false; }
 });
+let euInfo = null;
+function abrirSenha(){
+  const proprio = !!(euInfo && euInfo.senha_propria);
+  $("sbQuem").textContent = euInfo ? euInfo.nome : "Minha senha";
+  $("sbTitulo").textContent = proprio ? "Trocar minha senha" : "Criar senha própria";
+  $("sbExplica").textContent = proprio
+    ? "Ao trocar, você sai dos outros aparelhos e entra de novo com a senha nova."
+    : "Hoje você entra com a senha comum do painel. Com uma senha só sua, ninguém mais consegue entrar com o seu nome, e a senha comum deixa de valer para você.";
+  $("sbAtualRot").textContent = proprio ? "Senha atual" : "Senha comum do painel";
+  ["sbAtual","sbNova","sbNova2"].forEach(i => { $(i).value = ""; }); $("sbMsg").textContent = "";
+  $("senhaBox").hidden = false; setTimeout(() => $("sbAtual").focus(), 50);
+}
+$("who").onclick = abrirSenha;
+$("sbFechar").onclick = () => { $("senhaBox").hidden = true; };
+$("senhaForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if ($("sbNova").value !== $("sbNova2").value){ $("sbMsg").textContent = "As duas senhas novas não são iguais."; return; }
+  $("sbBtn").disabled = true; $("sbMsg").textContent = "";
+  try{
+    await api("/api/senha", {method:"POST", json:{atual:$("sbAtual").value, nova:$("sbNova").value}});
+    if (euInfo) euInfo.senha_propria = true;
+    $("senhaBox").hidden = true; marcarWho(); toast("Senha salva. Use ela da próxima vez que entrar.");
+    if (S.tab === "atividade") loadAtividade();
+  }catch(err){ $("sbMsg").textContent = errCopy(err); }
+  finally{ $("sbBtn").disabled = false; }
+});
+function marcarWho(){
+  if (!euInfo) return;
+  $("who").textContent = euInfo.nome + (euInfo.senha_propria ? "" : " · criar senha");
+  $("who").title = euInfo.senha_propria ? "Trocar minha senha" : "Criar uma senha só sua";
+}
 function start(me){
-  $("who").textContent = me.nome; podeComentar = !!me.comentarios;
+  euInfo = me; marcarWho(); podeComentar = !!me.comentarios;
   if (started){ loadAll(false); return; }
   started = true;
-  loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false); loadGerenciar();
+  loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false); loadGerenciar(); loadAtividade();
   setInterval(() => { if (!document.hidden) loadRecados(); }, 15000);
   setInterval(() => { if (!document.hidden && S.tab === "comentarios") loadComentarios(false); }, 60000);
 }

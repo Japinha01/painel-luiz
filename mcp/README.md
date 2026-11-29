@@ -107,8 +107,13 @@ Ver os vídeos programados já funciona com a autorização de leitura. A aba Co
 | Ver os erros recentes | `journalctl -u youtube-mcp -n 50` (site: `-u youtube-painel`) |
 | Reiniciar | `systemctl restart youtube-mcp youtube-painel` |
 | Mudar o limite de envios por dia (padrão 20; o Google libera 100) | acrescente `PAINEL_ENVIOS_DIA=30` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
-| Trocar a senha do site | edite `PAINEL_SENHA` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
-| Avaliações, recados e envios | ficam em `/opt/youtube-mcp/dados/` (faça cópia de vez em quando) |
+| Trocar a senha comum do site | edite `PAINEL_SENHA` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
+| Senha própria de cada pessoa | no site, clique no seu nome no topo ("criar senha"). Depois disso a senha comum não vale mais para esse nome |
+| Alguém esqueceu a senha própria | `sudo -u ytmcp env PAINEL_DADOS=/opt/youtube-mcp/dados /opt/youtube-mcp/.venv/bin/python /opt/youtube-mcp/painel_servidor.py zerar-senha "Nome"` (volta a entrar com a senha comum) |
+| Desligar a senha comum (quando todos já têm senha própria) | acrescente `PAINEL_SO_SENHA_PESSOAL=1` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
+| Ver quem fez o quê | no site: Conversas > Atividade (fica em `/opt/youtube-mcp/dados/registro.json`) |
+| Avaliações, recados, envios, senhas | ficam em `/opt/youtube-mcp/dados/`. Backup automático todo dia às 04:30 (horário da VPS) em `/var/backups/youtube-painel/` (últimos 14 dias). Ver: `ls -lh /var/backups/youtube-painel` |
+| Restaurar um backup | `sudo systemctl stop youtube-painel && sudo tar -xzf /var/backups/youtube-painel/dados-AAAA-MM-DD.tar.gz -C /opt/youtube-mcp && sudo chown -R ytmcp:ytmcp /opt/youtube-mcp/dados && sudo systemctl start youtube-painel` |
 | Ver a URL de novo | `grep SEGREDO /opt/youtube-mcp/.env` |
 | Atualizar o código | `cd` na pasta do clone na VPS, `git pull` e rode `bash mcp/instalar.sh mcp.japax01.com.br seu@email.com` de novo |
 | Trocar o segredo (se a URL vazar) | apague a linha `MCP_SEGREDO` de `/opt/youtube-mcp/.env`, rode o `instalar.sh` de novo e atualize a URL no claude.ai |
