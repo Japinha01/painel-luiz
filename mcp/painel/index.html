@@ -183,11 +183,7 @@ img{max-width:100%}
 .prog div{height:100%;background:var(--accent);width:0}
 .field input[type=datetime-local]{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit}
 a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
-@media (max-width:560px){
-  #rcForm{flex-wrap:wrap}
-  #rcForm textarea{flex:1 1 100%;order:-1}
-  #rcForm .btn{flex:1}
-}
+
 .cm-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:14px;align-items:start}
 .cm-list{display:flex;flex-direction:column;gap:8px;max-height:75vh;overflow:auto;padding-right:2px}
 .cm-item{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;cursor:pointer;background:var(--panel);text-align:left;font:inherit;color:inherit}
@@ -254,6 +250,19 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 .gv-perigo{border-top:1px solid var(--line);padding-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .btn.perigo{border-color:var(--bad);color:var(--bad)}
 .btn.perigo.armado{background:var(--bad);color:#fff}
+#tab-recados .chat{min-height:min(72vh,680px)}
+.rc-area{flex:1;overflow:auto;max-height:60vh;padding:4px 2px}
+.rc-area .empty{margin:auto}
+.rc-bar{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--line);border-radius:18px;padding:6px;background:var(--bg)}
+.rc-bar:focus-within{border-color:var(--accent)}
+.rc-bar textarea{flex:1;min-width:0;border:0;background:transparent;color:var(--ink);font:inherit;resize:none;padding:8px 4px;max-height:160px;line-height:1.4;outline:none}
+.rc-ic,.rc-send{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none;cursor:pointer;border:0}
+.rc-ic{color:var(--muted);background:transparent}
+.rc-ic:hover{color:var(--accent);background:var(--accent-soft)}
+.rc-send{background:var(--accent);color:#fff}
+:root[data-theme="dark"] .rc-send{color:#06140f}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .rc-send{color:#06140f}}
+.rc-send:disabled{opacity:.5;cursor:default}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:.88rem;z-index:40}
 </style>
 </head>
@@ -404,13 +413,17 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   <section id="tab-recados" data-tab="recados" class="grid" hidden>
     <div class="card chat">
       <div class="row"><h2>Recados</h2><span class="explain">Só entre quem entra com a senha do painel.</span></div>
-      <div class="msgs" id="rcList"><div class="empty">Carregando recados…</div></div>
+      <div class="msgs rc-area" id="rcList"><div class="empty">Carregando recados…</div></div>
       <div class="thumbs" id="rcPreview"></div>
-      <form class="composer" id="rcForm">
-        <label class="btn" for="rcFile" title="Anexar imagem" style="display:inline-flex;align-items:center">Imagem</label>
+      <form class="rc-bar" id="rcForm">
+        <label class="rc-ic" for="rcFile" title="Anexar imagem" aria-label="Anexar imagem">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 12.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg>
+        </label>
         <input type="file" id="rcFile" accept="image/*" hidden>
-        <textarea id="rcText" rows="2" maxlength="4000" placeholder="Escreva um recado ou cole um print"></textarea>
-        <button class="btn primary" id="rcSend" type="submit">Enviar</button>
+        <textarea id="rcText" rows="1" maxlength="4000" placeholder="Escreva um recado ou cole um print"></textarea>
+        <button class="rc-send" id="rcSend" type="submit" aria-label="Enviar">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4l17.5-7.5a1 1 0 0 0 0-1.8L3.4 3.6a1 1 0 0 0-1.4 1.1l1.9 6.3 9.1 1-9.1 1-1.9 6.3a1 1 0 0 0 1.4 1.1z"/></svg>
+        </button>
       </form>
       <p class="explain" id="rcStatus"></p>
     </div>

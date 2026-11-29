@@ -825,6 +825,8 @@ $("rcFile").onchange = (e) => { pickImage(e.target.files && e.target.files[0]); 
 $("rcText").addEventListener("paste", (e) => { const it = [...(e.clipboardData && e.clipboardData.items || [])].find(i => i.type.startsWith("image/")); if (it){ e.preventDefault(); pickImage(it.getAsFile()); } });
 $("tab-recados").addEventListener("dragover", (e) => { e.preventDefault(); });
 $("tab-recados").addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) pickImage(f); });
+const rcCresce = () => { const t = $("rcText"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; };
+$("rcText").addEventListener("input", rcCresce);
 $("rcText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); $("rcForm").requestSubmit(); } });
 $("rcForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -833,7 +835,7 @@ $("rcForm").addEventListener("submit", async (e) => {
   $("rcSend").disabled = true; $("rcStatus").textContent = "Enviando…";
   try{
     await api("/api/recados", {method:"POST", json:{texto, imagem: rcImg || null}});
-    $("rcText").value = ""; rcImg = null; $("rcPreview").textContent = ""; $("rcStatus").textContent = "";
+    $("rcText").value = ""; rcCresce(); rcImg = null; $("rcPreview").textContent = ""; $("rcStatus").textContent = "";
     await loadRecados();
   }catch(err){ $("rcStatus").textContent = errCopy(err); }
   finally{ $("rcSend").disabled = false; }
@@ -846,7 +848,7 @@ async function loadRecados(){
     rcMsgs = j.itens || []; rcMe = j.eu;
     const last = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : "";
     if (rcSeen === null) rcSeen = last;
-    if (last !== rcSeen && S.tab !== "recados" && rcMsgs[rcMsgs.length-1].autor !== rcMe){ rcUnread = true; renderTabs(); }
+    if (last !== rcSeen && S.tab !== "recados" && String(rcMsgs[rcMsgs.length-1].autor || "").toLowerCase() !== String(rcMe || "").toLowerCase()){ rcUnread = true; renderTabs(); }
     if (S.tab === "recados"){ rcSeen = last; renderRecados(); }
   }catch(e){}
 }
@@ -857,7 +859,7 @@ function renderRecados(force){
   if (!rcMsgs.length){ box.innerHTML = '<div class="empty">Nenhum recado ainda. Mande o primeiro.</div>'; return; }
   box.textContent = "";
   for (const m of rcMsgs){
-    const mine = m.autor === rcMe;
+    const mine = !!rcMe && String(m.autor || "").toLowerCase() === String(rcMe).toLowerCase();
     const w = el("div","rc" + (mine ? " me" : ""));
     const when = m.criado_em ? new Date(m.criado_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "";
     w.appendChild(el("span","who", (mine ? "Você" : (m.autor || "Alguém")) + " · " + when));

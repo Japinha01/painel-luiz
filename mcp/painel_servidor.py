@@ -193,6 +193,27 @@ def num(v, lo=0, hi=10**9):
 _falhas: dict = {}
 
 
+def _formatar_nome(n: str) -> str:
+    """'  gabriel   lima ' -> 'Gabriel Lima' (sem mexer no resto da palavra: 'McDonald' continua igual)."""
+    return " ".join(p[:1].upper() + p[1:] for p in n.split())
+
+
+def nome_canonico(n: str) -> str:
+    """O mesmo nome com maiúsculas diferentes é a mesma pessoa: devolve sempre a forma do primeiro login."""
+    n = _formatar_nome(n)
+    if not n:
+        return n
+    chave = n.casefold()
+
+    def achar(lista):
+        for u in lista:
+            if u.casefold() == chave:
+                return u
+        lista.append(n)
+        return n
+    return alterar("usuarios.json", [], achar)
+
+
 def assinar(nome):
     corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + SESSAO_DIAS * 86400}).encode()).decode()
     sig = hmac.new(CHAVE, corpo.encode(), hashlib.sha256).hexdigest()
@@ -513,7 +534,7 @@ class Painel(BaseHTTPRequestHandler):
             nome = self.usuario()
             if not nome:
                 raise ErroHTTP(401, "Entre com a senha do painel.")
-            self.nome = nome
+            nome = self.nome = nome_canonico(nome)
             partes = caminho.strip("/").split("/")[1:]
             alvo = partes[0] if partes else ""
             if alvo == "eu":
@@ -559,7 +580,7 @@ class Painel(BaseHTTPRequestHandler):
         if len(recentes) >= 6:
             raise ErroHTTP(429, "Muitas tentativas. Espere 10 minutos.")
         d = self.corpo_json()
-        nome = txt(d.get("nome"), 30).strip()
+        nome = _formatar_nome(txt(d.get("nome"), 30))
         if not nome:
             raise ErroHTTP(400, "Diga seu nome.")
         if not hmac.compare_digest(str(d.get("senha", "")).encode(), SENHA.encode()):
@@ -567,6 +588,7 @@ class Painel(BaseHTTPRequestHandler):
             time.sleep(1)
             raise ErroHTTP(401, "Senha errada.")
         _falhas.pop(ip, None)
+        nome = nome_canonico(nome)
         ck = f"{COOKIE}={assinar(nome)}; Path=/; Max-Age={SESSAO_DIAS * 86400}; HttpOnly; Secure; SameSite=Lax"
         self.responder(200, {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado()}, {"Set-Cookie": ck})
 
@@ -637,7 +659,7 @@ class Painel(BaseHTTPRequestHandler):
                 alvo = next((x for x in l if x.get("id") == id_), None)
                 if not alvo:
                     return "sumiu"
-                if alvo.get("autor") != self.nome:
+                if str(alvo.get("autor", "")).casefold() != self.nome.casefold():
                     return "outro"
                 l.remove(alvo)
                 return alvo
