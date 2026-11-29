@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Central ADM</title>
+<style>
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --ink:#12201b; --muted:#5b6b64; --line:#dfe5e2;
+  --accent:#0d7a5c; --accent-soft:#d8efe6; --amber:#8a5300; --amber-soft:#fbecd3;
+  --bad:#b3261e; --bad-soft:#f8dedb; --on-accent:#fff;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0e1513; --panel:#16201d; --ink:#e4ece8; --muted:#94a69e; --line:#26332f;
+  --accent:#3fc496; --accent-soft:#173b30; --amber:#e6a23c; --amber-soft:#3a2c14;
+  --bad:#ef7d74; --bad-soft:#3d1c1a; --on-accent:#06140f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1513; --panel:#16201d; --ink:#e4ece8; --muted:#94a69e; --line:#26332f;
+  --accent:#3fc496; --accent-soft:#173b30; --amber:#e6a23c; --amber-soft:#3a2c14;
+  --bad:#ef7d74; --bad-soft:#3d1c1a; --on-accent:#06140f; color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+h1,h2,h3{margin:0;letter-spacing:-.01em;text-wrap:balance}
+h1{font-size:1.5rem} h2{font-size:1.1rem} h3{font-size:1rem}
+[hidden]{display:none!important}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 64px;display:flex;flex-direction:column;gap:16px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.eyebrow{font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600}
+.muted{color:var(--muted)} .num{font-variant-numeric:tabular-nums}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:6px 14px;cursor:pointer;font:inherit;font-weight:500}
+.btn:hover{border-color:var(--accent)} .btn:disabled{opacity:.5;cursor:default}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.sm{padding:4px 10px;font-size:.84rem}
+.btn.warn{border-color:var(--bad);color:var(--bad)}
+input,textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit}
+input.mini{width:70px;padding:4px 8px}
+label.f{display:flex;flex-direction:column;gap:4px;flex:1 1 200px;min-width:0}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--accent)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.tile .v{font-size:1.6rem;font-weight:700}
+.chip{display:inline-block;border-radius:999px;padding:2px 10px;font-size:.8rem;font-weight:600;background:var(--accent-soft);color:var(--accent)}
+.chip.amber{background:var(--amber-soft);color:var(--amber)} .chip.bad{background:var(--bad-soft);color:var(--bad)}
+.chip.gray{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+.clientes{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+@media (max-width:400px){.clientes{grid-template-columns:minmax(0,1fr)}}
+.cli{display:flex;flex-direction:column;gap:10px}
+.cli dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;margin:0;font-size:.9rem}
+.cli dt{color:var(--muted)} .cli dd{margin:0;overflow-wrap:anywhere}
+.secret{font-family:ui-monospace,Menlo,monospace;font-size:.85rem;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;overflow-wrap:anywhere}
+.banner{background:var(--amber-soft);border-radius:12px;padding:12px 14px}
+.op{padding:10px 0;border-bottom:1px solid var(--line)} .op:last-child{border-bottom:0}
+.op p{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#login{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--bg);z-index:10}
+#login form{width:min(360px,100%);display:flex;flex-direction:column;gap:12px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;max-width:min(92vw,520px);z-index:20}
+.msg{font-size:.88rem;color:var(--muted);min-height:1.2em}
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <form class="card" id="lgForm">
+    <span class="eyebrow">Central</span>
+    <h1>Painel ADM</h1>
+    <label class="f"><span class="eyebrow">Senha do ADM</span><input type="password" id="lgSenha" autocomplete="current-password" required></label>
+    <button class="btn primary" id="lgBtn">Entrar</button>
+    <p class="msg" id="lgMsg"></p>
+  </form>
+</div>
+
+<div class="wrap" id="app" hidden>
+  <header class="top">
+    <div><span class="eyebrow">Central</span><h1>Painel ADM</h1></div>
+    <div class="row"><button class="btn" id="atualizar">Atualizar</button><button class="btn" id="sair">Sair</button></div>
+  </header>
+
+  <section class="tiles" id="tiles"></section>
+
+  <div class="banner" id="googleBox" hidden>
+    <strong>Falta configurar o Google.</strong> Crie no Google Cloud um "ID do cliente OAuth" do tipo <em>Aplicativo da Web</em> e cole aqui. Isso é feito uma vez só e vale para os clientes criados depois.
+    <form class="row" id="gForm" style="margin-top:10px">
+      <label class="f"><span class="eyebrow">ID do cliente</span><input id="gId" placeholder="123-abc.apps.googleusercontent.com" required></label>
+      <label class="f"><span class="eyebrow">Chave secreta</span><input id="gSeg" type="password" required></label>
+      <button class="btn primary" style="align-self:flex-end">Salvar</button>
+    </form>
+  </div>
+
+  <section class="card">
+    <h2>Novo cliente</h2>
+    <p class="muted" style="margin:4px 0 12px">Antes, crie no DNS um registro tipo A com o subdomínio apontando para o IP da VPS. Criar leva cerca de 1 minuto (inclui o HTTPS). O cliente ganha 30 dias de teste grátis, ou acesso sem prazo se marcar cortesia.</p>
+    <form id="novoForm" class="row">
+      <label class="f"><span class="eyebrow">Apelido</span><input id="nApelido" placeholder="silva" pattern="[a-z0-9][a-z0-9-]{1,23}" required></label>
+      <label class="f"><span class="eyebrow">Endereço do site</span><input id="nDominio" placeholder="silva.japax01.com.br" required></label>
+      <label class="f"><span class="eyebrow">Nome do painel</span><input id="nNome" placeholder="Painel Silva" maxlength="80"></label>
+      <label class="f"><span class="eyebrow">Seu contato (aparece para o cliente)</span><input id="nContato" placeholder="WhatsApp ou e-mail" maxlength="80"></label>
+      <label class="row" style="flex:1 1 100%;gap:6px"><input type="checkbox" id="nCortesia" style="width:auto"> Cortesia: grátis e sem prazo (para quem ajuda a testar)</label>
+      <button class="btn primary" id="nBtn" style="align-self:flex-end">Criar cliente</button>
+    </form>
+    <p class="msg" id="nMsg"></p>
+    <div id="nResultado" hidden></div>
+  </section>
+
+  <section>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2>Clientes</h2><span class="muted" id="cliNota"></span></div>
+    <div class="clientes" id="clientes"><div class="card muted">Carregando…</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Opiniões</h2>
+    <div id="opinioes" style="margin-top:8px"><p class="muted">Carregando…</p></div>
+  </section>
+
+  <section class="card">
+    <h2>O que foi feito no ADM</h2>
+    <div id="registro" style="margin-top:8px"><p class="muted">Carregando…</p></div>
+  </section>
+</div>
+
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function toast(m){ const t = el("div","toast",m); document.body.appendChild(t); setTimeout(() => t.remove(), 3500); }
+const store = { get(k, d){ try{ return localStorage.getItem(k) ?? d; }catch(e){ return d; } }, set(k, v){ try{ localStorage.setItem(k, v); }catch(e){} } };
+async function api(path, opts){
+  opts = opts || {};
+  let r;
+  try{ r = await fetch(path, {method: opts.method || "GET", headers: {"X-Adm":"1", "Content-Type":"application/json"}, body: opts.json ? JSON.stringify(opts.json) : undefined, credentials:"same-origin"}); }
+  catch(e){ throw new Error("Sem conexão com o ADM."); }
+  let j = null; try{ j = await r.json(); }catch(e){}
+  if (r.status === 401 && !path.endsWith("/entrar")){ mostrarLogin(); }
+  if (!r.ok) throw new Error((j && j.erro) || ("Erro " + r.status));
+  return j;
+}
+const hoje = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+function diasAte(iso){ const [y,m,d] = iso.split("-").map(Number); return Math.round((new Date(y, m-1, d) - hoje()) / 86400000) + 1; }
+const fmtData = (iso) => iso ? new Date(iso).toLocaleString("pt-BR", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"}) : "";
+const fmtDia = (iso) => { const [y,m,d] = iso.split("-"); return d + "/" + m + "/" + y; };
+
+let dados = null, armado = null;
+
+function situacao(c){
+  if (!c.ativo) return ["Pausado", "gray"];
+  if (!c.rodando) return ["Fora do ar", "bad"];
+  if (c.cortesia) return ["Cortesia", ""];
+  if (!c.teste_ate) return ["Pagante", ""];
+  const d = diasAte(c.teste_ate);
+  if (d <= 0) return ["Teste acabou", "bad"];
+  return ["Teste: " + (d === 1 ? "último dia" : d + " dias"), d <= 5 ? "amber" : "amber"];
+}
+
+function renderTiles(){
+  const cs = dados.clientes, t = $("tiles"); t.textContent = "";
+  const em = cs.filter(c => c.ativo && c.teste_ate && diasAte(c.teste_ate) > 0).length;
+  const pag = cs.filter(c => c.ativo && !c.teste_ate && !c.cortesia).length;
+  const cort = cs.filter(c => c.ativo && c.cortesia).length;
+  const acabou = cs.filter(c => c.ativo && c.teste_ate && diasAte(c.teste_ate) <= 0).length;
+  const pausados = cs.filter(c => !c.ativo).length;
+  const notas = (opinioes || []).filter(o => o.nota != null).map(o => o.nota);
+  const media = notas.length ? (notas.reduce((a,b) => a+b, 0) / notas.length).toFixed(1).replace(".", ",") : "—";
+  for (const [rot, v] of [["Clientes", cs.length], ["Em teste", em], ["Pagantes", pag], ["Cortesia", cort], ["Teste acabou", acabou], ["Pausados", pausados], ["Nota média (0 a 10)", media]]){
+    const c = el("div","card tile"); c.append(el("div","eyebrow",rot), el("div","v num", String(v))); t.appendChild(c);
+  }
+}
+
+function botao(txt, cls, fn){ const b = el("button","btn sm " + (cls || ""), txt); b.type = "button"; b.onclick = fn; return b; }
+
+async function acao(ap, nome, json){
+  try{
+    const j = await api("/api/clientes/" + ap + "/" + nome, {method:"POST", json: json || {}});
+    toast(j.msg || "Feito."); armado = null; await carregar();
+  }catch(e){ toast(e.message); }
+}
+
+function renderClientes(){
+  const box = $("clientes"); box.textContent = "";
+  $("cliNota").textContent = dados.clientes.length ? "" : "";
+  if (!dados.clientes.length){ box.appendChild(el("div","card muted","Nenhum cliente ainda. Crie o primeiro acima.")); return; }
+  for (const c of dados.clientes){
+    const k = el("article","card cli");
+    const [st, cls] = situacao(c);
+    const h = el("div","row"); h.style.justifyContent = "space-between";
+    const tit = el("div"); tit.append(el("h3", "", c.nome || c.apelido), el("div","muted", c.apelido));
+    h.append(tit, el("span","chip " + cls, st)); k.appendChild(h);
+    const dl = el("dl");
+    const add = (t, v) => { dl.append(el("dt","",t)); const dd = el("dd"); if (v instanceof Node) dd.appendChild(v); else dd.textContent = v; dl.append(dd); };
+    const a = el("a","", c.dominio); a.href = "https://" + c.dominio + "/"; a.target = "_blank"; a.rel = "noopener"; add("Site", a);
+    add("Canal", c.canal ? c.canal + (c.escrita ? "" : " (só leitura)") : "não conectado ainda");
+    if (c.teste_ate) add("Teste até", fmtDia(c.teste_ate));
+    add("Último acesso", c.ultimo_acesso ? (c.ultimo_acesso.autor + ", " + fmtData(c.ultimo_acesso.em)) : "ninguém entrou ainda");
+    add("Pessoas", String(c.usuarios) + (c.opinioes ? " · " + c.opinioes + " opinião(ões)" : ""));
+    add("Contato", c.contato || "—");
+    k.appendChild(dl);
+
+    const ac = el("div","row");
+    const dias = el("input","mini"); dias.type = "number"; dias.min = 1; dias.max = 365; dias.value = 30; dias.setAttribute("aria-label","Dias de teste");
+    ac.append(dias, botao("Dar dias de teste", "", () => acao(c.apelido, "teste", {dias: Number(dias.value) || 30})));
+    if (c.teste_ate || c.cortesia) ac.append(botao("Pagou: liberar", "primary", () => acao(c.apelido, "liberar")));
+    if (!c.cortesia) ac.append(botao("Cortesia sem prazo", "", () => acao(c.apelido, "cortesia")));
+    k.appendChild(ac);
+
+    const ac2 = el("div","row");
+    const chave = (n) => c.apelido + ":" + n;
+    const perigo = (n, txt, conf) => botao(armado === chave(n) ? conf : txt, "warn", () => {
+      if (armado !== chave(n)){ armado = chave(n); renderClientes(); return; } acao(c.apelido, n); });
+    ac2.append(c.ativo ? perigo("pausar", "Pausar", "Confirmar pausa") : botao("Reativar", "primary", () => acao(c.apelido, "reativar")));
+    ac2.append(perigo("senha", "Nova senha comum", "Confirmar nova senha"));
+    const info = el("div"); info.hidden = true;
+    ac2.append(botao("Ver senha e conector", "", async () => {
+      if (!info.hidden){ info.hidden = true; return; }
+      try{ const j = await api("/api/clientes/" + c.apelido + "/info", {method:"POST", json:{}}); mostrarInfo(info, j); info.hidden = false; }catch(e){ toast(e.message); }
+    }));
+    ac2.append(botao("Contato", "", () => {
+      const f = el("form","row"); const i = el("input"); i.value = c.contato || ""; i.maxLength = 80; i.placeholder = "WhatsApp ou e-mail";
+      f.append(i, botao("Salvar", "primary", () => acao(c.apelido, "contato", {contato: i.value.trim()})));
+      f.onsubmit = (e) => { e.preventDefault(); acao(c.apelido, "contato", {contato: i.value.trim()}); };
+      info.textContent = ""; info.appendChild(f); info.hidden = false; i.focus();
+    }));
+    k.append(ac2, info);
+    box.appendChild(k);
+  }
+}
+
+function mostrarInfo(box, j){
+  box.textContent = "";
+  const linha = (rot, v, nota) => {
+    const w = el("div"); w.style.marginTop = "8px";
+    const r = el("div","row"); r.style.justifyContent = "space-between";
+    r.append(el("span","eyebrow",rot), botao("Copiar", "", async () => { try{ await navigator.clipboard.writeText(v); toast("Copiado."); }catch(e){ toast("Não deu para copiar."); } }));
+    w.append(r, el("div","secret",v)); if (nota) w.append(el("div","muted",nota)); box.appendChild(w);
+  };
+  linha("Site", j.site);
+  linha("Senha comum", j.senha, "Cada pessoa pode criar a própria senha depois, clicando no nome.");
+  linha("Conector do Claude", j.conector, "No claude.ai: Configurações > Conectores > Adicionar conector personalizado. Trate como senha.");
+  linha("URI para o Google Cloud", j.redirect, "Google Cloud > Credenciais > cliente 'Aplicativo da Web' > URIs de redirecionamento autorizados.");
+}
+
+let opinioes = null;
+function renderOpinioes(){
+  const box = $("opinioes"); box.textContent = "";
+  if (!opinioes || !opinioes.length){ box.appendChild(el("p","muted","Nenhuma opinião ainda.")); return; }
+  for (const o of opinioes){
+    const d = el("div","op");
+    const cab = el("div","row");
+    cab.append(el("strong","", o.cliente), el("span","muted", (o.autor || "?") + " · " + fmtData(o.em)));
+    if (o.nota != null) cab.append(el("span","chip " + (o.nota >= 9 ? "" : o.nota >= 7 ? "amber" : "bad"), "nota " + o.nota));
+    d.appendChild(cab);
+    if (o.texto) d.appendChild(el("p","", o.texto));
+    box.appendChild(d);
+  }
+}
+
+function renderRegistro(itens){
+  const box = $("registro"); box.textContent = "";
+  if (!itens.length){ box.appendChild(el("p","muted","Nada ainda.")); return; }
+  for (const x of itens.slice(0, 60)){
+    const d = el("div","op"); d.append(el("span","", x.acao + (x.alvo ? ": " + x.alvo : "")), el("span","muted", " · " + fmtData(x.em)));
+    box.appendChild(d);
+  }
+}
+
+async function carregar(){
+  try{
+    const [c, o, r] = await Promise.all([api("/api/clientes"), api("/api/opinioes"), api("/api/registro")]);
+    dados = c; opinioes = o.itens || [];
+    $("googleBox").hidden = !!c.google_web;
+    renderTiles(); renderClientes(); renderOpinioes(); renderRegistro(r.itens || []);
+  }catch(e){ if ($("app").hidden === false) toast(e.message); }
+}
+
+function mostrarLogin(){ $("app").hidden = true; $("login").hidden = false; setTimeout(() => $("lgSenha").focus(), 50); }
+$("lgForm").onsubmit = async (e) => {
+  e.preventDefault(); $("lgBtn").disabled = true; $("lgMsg").textContent = "";
+  try{ await api("/api/entrar", {method:"POST", json:{senha:$("lgSenha").value}}); $("lgSenha").value = ""; $("login").hidden = true; $("app").hidden = false; carregar(); }
+  catch(err){ $("lgMsg").textContent = err.message; }
+  finally{ $("lgBtn").disabled = false; }
+};
+$("sair").onclick = async () => { try{ await api("/api/sair", {method:"POST", json:{}}); }catch(e){} location.reload(); };
+$("atualizar").onclick = () => { armado = null; carregar(); };
+$("gForm").onsubmit = async (e) => {
+  e.preventDefault();
+  try{ await api("/api/google", {method:"POST", json:{id:$("gId").value.trim(), segredo:$("gSeg").value.trim()}}); $("gSeg").value = ""; toast("Google configurado."); carregar(); }
+  catch(err){ toast(err.message); }
+};
+
+const base = store.get("adm.base", "japax01.com.br");
+$("nApelido").addEventListener("input", () => {
+  const ap = $("nApelido").value.trim().toLowerCase();
+  if (!$("nDominio").dataset.mexeu) $("nDominio").value = ap ? ap + "." + base : "";
+});
+$("nDominio").addEventListener("input", () => { $("nDominio").dataset.mexeu = "1"; });
+$("nContato").value = store.get("adm.contato", "");
+$("novoForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const json = {apelido:$("nApelido").value.trim().toLowerCase(), dominio:$("nDominio").value.trim().toLowerCase(), nome:$("nNome").value.trim(), contato:$("nContato").value.trim(), cortesia:$("nCortesia").checked};
+  $("nBtn").disabled = true; $("nMsg").textContent = "Criando… pode levar até 1 minuto. Não feche a página."; $("nResultado").hidden = true;
+  try{
+    const j = await api("/api/clientes", {method:"POST", json});
+    const partes = json.dominio.split("."); if (partes.length > 2) store.set("adm.base", partes.slice(1).join("."));
+    if (json.contato) store.set("adm.contato", json.contato);
+    $("nMsg").textContent = "Cliente criado! Falta 1 passo: adicionar a URI abaixo no Google Cloud. Depois mande ao cliente o site, a senha e o conector.";
+    mostrarInfo($("nResultado"), j.info); $("nResultado").hidden = false;
+    $("novoForm").reset(); delete $("nDominio").dataset.mexeu; $("nContato").value = store.get("adm.contato", "");
+    carregar();
+  }catch(err){ $("nMsg").textContent = err.message; }
+  finally{ $("nBtn").disabled = false; }
+};
+
+api("/api/clientes").then(() => { $("app").hidden = false; carregar(); }, () => mostrarLogin());
+})();
+</script>
+</body>
+</html>

@@ -113,6 +113,8 @@ Cada cliente ganha a própria cópia do site + conector do Claude, num domínio 
 
 | Para | Comando |
 |---|---|
+| **Painel ADM (site para fazer tudo abaixo)** | crie no DNS o registro A `adm` para o IP da VPS e rode uma vez: `sudo bash -c 'cd /root/painel-luiz/mcp && bash clientes.sh adm-instalar adm.japax01.com.br'` (pede a senha do ADM). Depois é só abrir `https://adm.japax01.com.br` |
+| Cortesia (grátis, sem prazo) | `sudo bash clientes.sh cortesia silva` (ou a caixa "Cortesia" no ADM) |
 | Ver clientes | `sudo bash clientes.sh listar` |
 | Pausar (não pagou) / voltar | `sudo bash clientes.sh pausar silva` / `sudo bash clientes.sh reativar silva` |
 | Senha comum nova | `sudo bash clientes.sh senha silva` |

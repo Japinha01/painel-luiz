@@ -11,7 +11,11 @@
 #   bash clientes.sh atualizar                                        copia o código novo para todos (o instalar.sh já chama)
 #   bash clientes.sh teste   <apelido> <dias>                         teste grátis por mais N dias a partir de hoje (criar já dá 30)
 #   bash clientes.sh liberar <apelido>                                cliente pagou: tira o limite do teste
+#   bash clientes.sh cortesia <apelido>                               acesso grátis sem prazo (ex.: quem ajuda a testar)
 #   bash clientes.sh opinioes [apelido]                               mostra as opiniões deixadas no site
+#   bash clientes.sh contato <apelido> "<e-mail ou WhatsApp>"         contato que aparece para o cliente
+#   bash clientes.sh adm-instalar <dominio>                           instala o painel ADM (site para fazer tudo isso)
+#   (o painel ADM usa também: json, opinioes-json, info, google-web)
 #
 # <apelido>: letras minúsculas, números e hífen (ex.: contabil-silva). <dominio>: ex.: silva.seudominio.com.br
 # Antes do primeiro cliente: crie no Google Cloud um "ID do cliente OAuth" do tipo **Aplicativo da Web**
@@ -69,6 +73,7 @@ garantir_venv() {
 
 google_web() {
   if [[ ! -f $BASE/google-web.env ]]; then
+    [[ -t 0 ]] || { echo "Falta o ID do cliente OAuth 'Aplicativo da Web' do Google (no painel ADM: Configurar Google)." >&2; exit 1; }
     echo "Cole o ID do cliente OAuth do tipo 'Aplicativo da Web' (Google Cloud > APIs e serviços > Credenciais):" >&2
     read -rp "  ID do cliente: " CID
     read -rp "  Chave secreta: " CSEC
@@ -140,6 +145,25 @@ EOF
 
 validar_apelido() {
   [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] || { echo "Apelido inválido: use 2 a 24 letras minúsculas, números ou hífen."; exit 1; }
+  case "$1" in codigo|venv|adm|adm-dados) echo "Esse apelido é reservado."; exit 1 ;; esac
+}
+
+validar_texto() {  # texto que vai para o .env: sem aspas, $, crase, barra invertida nem quebra de linha
+  [[ "$1" != *[\"\'\\\$\`]* && "$1" != *$'\n'* && ${#1} -le 80 ]] || { echo "Texto inválido: sem aspas, \$, crase ou barra invertida (até 80 letras)."; exit 1; }
+}
+
+def_env() {  # $1 arquivo, $2 chave, $3 valor (vazio = apaga)
+  local tmp; tmp=$(mktemp)
+  grep -v "^$2=" "$1" > "$tmp" || true
+  [[ -z "$3" ]] || printf '%s=%s\n' "$2" "$3" >> "$tmp"
+  cat "$tmp" > "$1"; rm -f "$tmp"
+}
+
+instalar_codigo_central() {  # cópia do código só do root, usada pelo painel ADM
+  [[ "$(pwd)" == "$BASE/codigo" ]] && return 0
+  mkdir -p $BASE/codigo
+  cp -r ./. $BASE/codigo/
+  chown -R root:root $BASE/codigo; chmod -R go-w $BASE/codigo
 }
 
 ligar() { systemctl enable --now "central-mcp@$1" "central-painel@$1" >/dev/null; systemctl restart "central-mcp@$1" "central-painel@$1"; }
@@ -147,11 +171,11 @@ ligar() { systemctl enable --now "central-mcp@$1" "central-painel@$1" >/dev/null
 cmd=${1:-}
 case "$cmd" in
 criar)
-  AP=${2:-}; DOM=${3:-}; NOME=${4:-Painel do canal}
+  AP=${2:-}; DOM=${3:-}; NOME=${4:-Painel do canal}; CONTATO=${5:-}
   validar_apelido "$AP"
-  [[ -n "$DOM" ]] || { echo "Uso: bash clientes.sh criar <apelido> <dominio> \"<Nome do painel>\""; exit 1; }
+  [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh criar <apelido> <dominio> \"<Nome do painel>\" [contato]"; exit 1; }
   [[ ! -d $BASE/$AP ]] || { echo "Já existe um cliente '$AP'."; exit 1; }
-  [[ "$NOME" != *[\"\'\\\$\`]* ]] || { echo "O nome do painel não pode ter aspas, \$, \` nem barra invertida."; exit 1; }
+  validar_texto "$NOME"; validar_texto "$CONTATO"
   IP_VPS=$(curl -s4 https://api.ipify.org || true)
   IP_DNS=$(getent ahostsv4 "$DOM" | awk 'NR==1{print $1}' || true)
   if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
@@ -181,6 +205,7 @@ PAINEL_CHAVE=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 PAINEL_PORTA=$P2
 PAINEL_DADOS=$BASE/$AP/dados
 PAINEL_TESTE_ATE=$(TZ=America/Sao_Paulo date -d "+$(( ${DIAS_TESTE:-30} - 1 )) days" +%F)
+PAINEL_CONTATO=$CONTATO
 EOF
   umask 022
   chown -R "cl-$AP:cl-$AP" "$BASE/$AP"; chmod 700 "$BASE/$AP"; chmod 600 "$BASE/$AP/.env"
@@ -211,6 +236,7 @@ listar)
     st=$(systemctl is-active "central-painel@$ap" 2>/dev/null || true)
     canal=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("canal",""))' "$d/dados/conta_google.json" 2>/dev/null || echo "(não conectado)")
     teste=$(grep '^PAINEL_TESTE_ATE=' "$d/.env" | cut -d= -f2-); teste=${teste:-pagante}
+    grep -q '^PAINEL_CORTESIA=1' "$d/.env" && teste=cortesia
     printf '%-20s %-9s %-40s %-12s %s\n' "$ap" "$st" "https://$dom/" "$teste" "$canal"
   done
   ;;
@@ -236,14 +262,160 @@ teste)
   ATE=$(TZ=America/Sao_Paulo date -d "+$(( $3 - 1 )) days" +%F)
   if grep -q '^PAINEL_TESTE_ATE=' "$BASE/$2/.env"; then sed -i "s/^PAINEL_TESTE_ATE=.*/PAINEL_TESTE_ATE=$ATE/" "$BASE/$2/.env"
   else echo "PAINEL_TESTE_ATE=$ATE" >> "$BASE/$2/.env"; fi
+  sed -i '/^PAINEL_CORTESIA=/d' "$BASE/$2/.env"
   systemctl restart "central-mcp@$2" "central-painel@$2"
   echo "Teste de '$2' vai até $ATE (inclusive)."
   ;;
 liberar)
   validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
-  sed -i '/^PAINEL_TESTE_ATE=/d' "$BASE/$2/.env"
+  sed -i '/^PAINEL_TESTE_ATE=/d; /^PAINEL_CORTESIA=/d' "$BASE/$2/.env"
   systemctl restart "central-mcp@$2" "central-painel@$2"
-  echo "Cliente '$2' liberado (sem prazo de teste)."
+  echo "Cliente '$2' liberado como pagante (sem prazo de teste)."
+  ;;
+cortesia)
+  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
+  sed -i '/^PAINEL_TESTE_ATE=/d; /^PAINEL_CORTESIA=/d' "$BASE/$2/.env"
+  echo "PAINEL_CORTESIA=1" >> "$BASE/$2/.env"
+  systemctl restart "central-mcp@$2" "central-painel@$2"
+  echo "Cliente '$2' com acesso de cortesia (grátis, sem prazo)."
+  ;;
+contato)
+  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
+  validar_texto "${3:-}"
+  def_env "$BASE/$2/.env" PAINEL_CONTATO "${3:-}"
+  systemctl restart "central-painel@$2"
+  echo "Contato de '$2' atualizado."
+  ;;
+json)  # lista para o painel ADM
+  python3 - "$BASE" <<'PY'
+import json, os, subprocess, sys, glob
+base = sys.argv[1]
+def env(p):
+    d = {}
+    for l in open(p, encoding="utf-8"):
+        k, s, v = l.rstrip("\n").partition("=")
+        if s: d[k] = v
+    return d
+def lj(p, padrao):
+    try: return json.load(open(p, encoding="utf-8"))
+    except Exception: return padrao
+def sc(*a):
+    return subprocess.run(["systemctl", *a], capture_output=True, text=True).stdout.strip()
+out = []
+for e in sorted(glob.glob(base + "/*/.env")):
+    d = os.path.dirname(e); ap = os.path.basename(d); v = env(e)
+    conta = lj(d + "/dados/conta_google.json", {})
+    reg = lj(d + "/dados/registro.json", [])
+    ultimo = next((r for r in reversed(reg) if r.get("acao") == "entrou no painel"), None)
+    out.append({"apelido": ap, "dominio": v.get("MCP_HOST_PUBLICO", ""), "nome": v.get("PAINEL_NOME", ""),
+        "contato": v.get("PAINEL_CONTATO", ""), "teste_ate": v.get("PAINEL_TESTE_ATE") or None,
+        "cortesia": v.get("PAINEL_CORTESIA") == "1",
+        "ativo": sc("is-enabled", f"central-painel@{ap}") == "enabled", "rodando": sc("is-active", f"central-painel@{ap}") == "active",
+        "canal": conta.get("canal"), "conectado_em": conta.get("em"), "escrita": bool(conta.get("escrita")),
+        "ultimo_acesso": ultimo and {"em": ultimo.get("em"), "autor": ultimo.get("autor")},
+        "usuarios": len(lj(d + "/dados/usuarios.json", [])), "opinioes": len(lj(d + "/dados/opinioes.json", [])),
+        "criado_em": int(os.stat(e).st_ctime)})
+print(json.dumps({"clientes": out, "google_web": os.path.exists(base + "/google-web.env")}, ensure_ascii=False))
+PY
+  ;;
+opinioes-json)
+  python3 - "$BASE" <<'PY'
+import json, os, sys, glob
+out = []
+for p in glob.glob(sys.argv[1] + "/*/dados/opinioes.json"):
+    ap = os.path.basename(os.path.dirname(os.path.dirname(p)))
+    try:
+        for o in json.load(open(p, encoding="utf-8")):
+            out.append({**o, "cliente": ap})
+    except Exception:
+        pass
+out.sort(key=lambda o: o.get("em", ""), reverse=True)
+print(json.dumps(out[:500], ensure_ascii=False))
+PY
+  ;;
+info)  # senha comum e URL do conector (o ADM mostra só quando pedem)
+  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
+  python3 - "$BASE/$2/.env" <<'PY'
+import json, sys
+v = dict(l.rstrip("\n").split("=", 1) for l in open(sys.argv[1], encoding="utf-8") if "=" in l)
+dom = v.get("MCP_HOST_PUBLICO", "")
+print(json.dumps({"senha": v.get("PAINEL_SENHA", ""), "conector": f"https://{dom}/{v.get('MCP_SEGREDO','')}/mcp",
+                  "redirect": f"https://{dom}/api/google/volta", "site": f"https://{dom}/"}))
+PY
+  ;;
+google-web)
+  [[ "${2:-}" =~ ^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$ ]] || { echo "ID do cliente inválido (termina em .apps.googleusercontent.com)."; exit 1; }
+  [[ "${3:-}" =~ ^[A-Za-z0-9_-]{10,80}$ ]] || { echo "Chave secreta inválida."; exit 1; }
+  mkdir -p $BASE; chmod 711 $BASE
+  umask 077
+  printf 'GOOGLE_CLIENT_ID=%s\nGOOGLE_CLIENT_SECRET=%s\n' "$2" "$3" > $BASE/google-web.env
+  echo "ID do Google salvo. Vale para os clientes criados daqui em diante."
+  ;;
+adm-instalar)
+  DOM=${2:-}
+  [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh adm-instalar adm.seudominio.com.br"; exit 1; }
+  IP_VPS=$(curl -s4 https://api.ipify.org || true)
+  IP_DNS=$(getent ahostsv4 "$DOM" | awk 'NR==1{print $1}' || true)
+  if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
+    echo "O domínio $DOM aponta para '${IP_DNS:-nada}', mas a VPS é $IP_VPS. Crie o registro DNS tipo A e rode de novo."; exit 1
+  fi
+  mkdir -p $BASE; chmod 711 $BASE
+  instalar_codigo_central
+  id centraladm &>/dev/null || useradd --system --home $BASE/adm-dados --shell /usr/sbin/nologin centraladm
+  mkdir -p $BASE/adm-dados; chown centraladm:centraladm $BASE/adm-dados; chmod 700 $BASE/adm-dados
+  echo "centraladm ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh *" > /etc/sudoers.d/central-adm.tmp
+  chmod 440 /etc/sudoers.d/central-adm.tmp
+  visudo -cf /etc/sudoers.d/central-adm.tmp >/dev/null && mv /etc/sudoers.d/central-adm.tmp /etc/sudoers.d/central-adm
+  if [[ ! -f $BASE/adm.env ]]; then
+    while true; do
+      read -rsp "Escolha a senha do painel ADM (mínimo 10 caracteres): " AS; echo
+      [[ ${#AS} -ge 10 && "$AS" != *[\"\'\\\$\`]* ]] && break
+      echo "  Pelo menos 10 caracteres, sem aspas, \$, crase nem barra invertida."
+    done
+    umask 077
+    printf 'ADMIN_SENHA=%s\nADMIN_CHAVE=%s\nADMIN_PORTA=8890\nADMIN_DADOS=%s\nADMIN_CLIENTES=%s\n' \
+      "$AS" "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" "$BASE/adm-dados" "$BASE/codigo/clientes.sh" > $BASE/adm.env
+    umask 022
+  fi
+  chown root:centraladm $BASE/adm.env; chmod 640 $BASE/adm.env
+  cat > /etc/systemd/system/central-adm.service <<EOF
+[Unit]
+Description=Painel ADM dos clientes
+After=network-online.target
+
+[Service]
+User=centraladm
+WorkingDirectory=$BASE/codigo
+EnvironmentFile=$BASE/adm.env
+ExecStart=/usr/bin/python3 $BASE/codigo/admin_servidor.py
+Restart=always
+RestartSec=5
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now central-adm >/dev/null; systemctl restart central-adm
+  cat > /etc/nginx/sites-available/central-adm <<EOF
+server {
+    listen 80;
+    server_name $DOM;
+    location / {
+        client_max_body_size 1m;
+        proxy_pass http://127.0.0.1:8890;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_read_timeout 600s;
+    }
+}
+EOF
+  ln -sf /etc/nginx/sites-available/central-adm /etc/nginx/sites-enabled/central-adm
+  nginx -t -q; systemctl reload nginx
+  if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
+  else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
+  echo "Painel ADM no ar: https://$DOM/"
   ;;
 opinioes)
   for d in $BASE/*/; do
@@ -263,6 +435,10 @@ PY
   ;;
 atualizar)
   [[ -d $BASE ]] || exit 0
+  if [[ -f /etc/systemd/system/central-adm.service ]]; then
+    instalar_codigo_central
+    systemctl restart central-adm
+  fi
   garantir_venv
   garantir_unidades
   for d in $BASE/*/; do
@@ -277,6 +453,6 @@ atualizar)
   done
   ;;
 *)
-  sed -n 2,19p "$0"; exit 1
+  sed -n 2,23p "$0"; exit 1
   ;;
 esac
