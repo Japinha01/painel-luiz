@@ -99,6 +99,31 @@ Ver os vídeos programados já funciona com a autorização de leitura. A aba Co
 
 ---
 
+## F. Clientes pagantes (um painel por cliente)
+
+Cada cliente ganha a própria cópia do site + conector do Claude, num domínio próprio, com dados e senha separados. O painel do Ultra continua como está.
+
+**Uma vez só (Google Cloud):** em APIs e serviços > Credenciais > Criar credenciais > ID do cliente OAuth > tipo **Aplicativo da Web**. Na tela de consentimento OAuth, preencha a página inicial e os links `https://<dominio>/privacidade.html` e `https://<dominio>/termos.html`. Enquanto o app não for verificado pelo Google, ele aceita até 100 contas e mostra o aviso "app não verificado" (o cliente clica em Avançado > Continuar).
+
+**Para cada cliente novo:**
+1. No DNS, crie um registro A, por exemplo `silva` apontando para o IP da VPS.
+2. Na VPS: `cd /root/painel-luiz/mcp && sudo bash clientes.sh criar silva silva.seudominio.com.br "Painel Silva"`. Na primeira vez, ele pede o ID e a chave do cliente "Aplicativo da Web".
+3. No Google Cloud, adicione a URI de redirecionamento que o comando mostrou (`https://silva.seudominio.com.br/api/google/volta`).
+4. Mande ao cliente o endereço do site, a senha comum e a URL do conector. Ele entra e clica em **Conectar canal do YouTube**.
+
+| Para | Comando |
+|---|---|
+| Ver clientes | `sudo bash clientes.sh listar` |
+| Pausar (não pagou) / voltar | `sudo bash clientes.sh pausar silva` / `sudo bash clientes.sh reativar silva` |
+| Senha comum nova | `sudo bash clientes.sh senha silva` |
+| E-mail de contato nas páginas de privacidade/termos | acrescente `PAINEL_CONTATO=voce@exemplo.com` em `/opt/central/silva/.env` e rode `sudo systemctl restart central-painel@silva` |
+| Atualizar o código | o `atualizar-painel` de sempre já atualiza todos os clientes |
+| Erros | `journalctl -u central-painel@silva -n 50` (MCP: `central-mcp@silva`) |
+
+Os backups diários incluem os clientes (`/var/backups/youtube-painel/cliente-*.tar.gz`).
+
+---
+
 ## Comandos úteis na VPS
 
 | Para | Comando |

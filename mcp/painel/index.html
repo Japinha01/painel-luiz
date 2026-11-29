@@ -304,12 +304,13 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 <body>
 <div id="login" hidden>
   <form class="card" id="loginForm">
-    <span class="eyebrow">Ultra Contabilidade</span>
-    <h1 style="font-size:1.5rem">Central Ultra</h1>
+    <span class="eyebrow" id="lgCanal">YouTube</span>
+    <h1 style="font-size:1.5rem" class="nomePainel">Central Ultra</h1>
     <label class="field"><span class="eyebrow">Seu nome</span><input type="text" id="lgNome" maxlength="30" autocomplete="username" required></label>
     <label class="field"><span class="eyebrow">Senha do painel</span><input type="password" id="lgSenha" autocomplete="current-password" required style="border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit"></label>
     <button class="btn primary" type="submit" id="lgBtn">Entrar</button>
     <p class="explain" id="lgMsg"></p>
+    <p class="explain" style="margin-top:8px"><a href="/privacidade.html">Privacidade</a> · <a href="/termos.html">Termos de uso</a></p>
   </form>
 </div>
 
@@ -330,7 +331,7 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   <header class="top">
     <div class="title-block">
       <span class="eyebrow" id="channelLine">YouTube · carregando canal…</span>
-      <h1>Central Ultra</h1>
+      <h1 class="nomePainel">Central Ultra</h1>
       <span class="muted" id="updated">Buscando dados do YouTube…</span>
     </div>
     <div class="controls">
@@ -349,6 +350,10 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
     </div>
   </header>
 
+  <div id="conectarBox" class="banner" hidden>
+    <div><strong>Conecte o canal do YouTube.</strong> O painel ainda não está ligado a nenhum canal. Entre com a conta Google dona do canal e autorize; dá para tirar o acesso quando quiser em myaccount.google.com/permissions.</div>
+    <div style="margin-top:10px"><a class="btn primary" href="/api/google/conectar" id="conectarBtn">Conectar canal do YouTube</a></div>
+  </div>
   <div id="banner" class="banner" hidden></div>
 
   <nav class="tabs" id="tabs" role="tablist"></nav>
@@ -519,6 +524,11 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
     <div class="card">
       <div class="row"><h2>Atividade</h2><span class="explain">Quem entrou, editou, excluiu, respondeu ou enviou o quê. Fica guardado no servidor.</span></div>
       <div id="atList"><div class="empty">Carregando…</div></div>
+    </div>
+    <div class="card">
+      <div class="row"><h2>Canal conectado</h2></div>
+      <p class="explain" id="gInfo">Carregando…</p>
+      <div><a class="btn" href="/api/google/conectar" id="gReconectar">Conectar de novo (ou trocar de canal)</a></div>
     </div>
   </section>
 
