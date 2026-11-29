@@ -40,8 +40,25 @@ url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
     "client_id": cli["client_id"], "redirect_uri": redirect, "response_type": "code",
     "scope": " ".join(ESCOPOS), "access_type": "offline", "prompt": "consent", "state": estado,
 })
+def colar_endereco():
+    """Plano B: se o navegador cair em "não é possível acessar esse site", a pessoa cola o endereço aqui."""
+    while "v" not in codigo:
+        try:
+            linha = input().strip()
+        except EOFError:
+            return
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(linha).query)
+        if q.get("state", [""])[0] == estado and "code" in q:
+            codigo["v"] = q["code"][0]
+        elif linha:
+            print("Esse endereço não é desta autorização. Cole o endereço completo que começa com http://127.0.0.1:8765/?state=")
+
+
 print("Abrindo o navegador. Se não abrir, cole este link:\n", url)
+print("\nDeixe esta janela aberta até o fim. Se o navegador mostrar \"não é possível acessar esse site\",")
+print("copie o endereço inteiro da barra do navegador, cole aqui e aperte Enter.\n")
 webbrowser.open(url)
+threading.Thread(target=colar_endereco, daemon=True).start()
 while "v" not in codigo:
     time.sleep(0.5)
 srv.shutdown()
