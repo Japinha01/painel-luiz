@@ -144,11 +144,11 @@ cat > /usr/local/sbin/backup-painel.sh <<'EOF'
 set -u
 DEST=/var/backups/youtube-painel
 DIA=$(date +%F)
-tar -czf "$DEST/dados-$DIA.tar.gz" --exclude=envios -C /opt/youtube-mcp dados
+tar -czf "$DEST/dados-$DIA.tar.gz" --exclude=envios --exclude=envios-mcp -C /opt/youtube-mcp dados
 for d in /opt/central/*/dados; do
   [[ -d $d ]] || continue
   ap=$(basename "$(dirname "$d")")
-  tar -czf "$DEST/cliente-$ap-$DIA.tar.gz" --exclude=envios -C "$(dirname "$d")" dados
+  tar -czf "$DEST/cliente-$ap-$DIA.tar.gz" --exclude=envios --exclude=envios-mcp -C "$(dirname "$d")" dados
 done
 find "$DEST" -name "*.tar.gz" -mtime +14 -delete
 EOF

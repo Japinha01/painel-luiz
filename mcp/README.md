@@ -146,7 +146,7 @@ Os backups diários incluem os clientes (`/var/backups/youtube-painel/cliente-*.
 ## Segurança
 
 - A URL com o segredo é a única chave: quem tiver ela lê as métricas. Trate como senha.
-- O MCP lê com o token de leitura. As duas ferramentas que alteram o canal (`agendar_video`, `editar_video`) usam o token de escrita (seção E) e o Claude pede confirmação antes de usar.
+- O MCP lê com o token de leitura. As ferramentas que alteram o canal (`enviar_video`, `agendar_video`, `editar_video`) usam o token de escrita (seção E) e o Claude pede confirmação antes de usar.
 - Roda com um usuário próprio sem privilégios (`ytmcp`), isolado do resto da VPS.
 
 ## Ferramentas que o Claude ganha
@@ -160,6 +160,8 @@ Os backups diários incluem os clientes (`/var/backups/youtube-painel/cliente-*.
 | `perfil_do_publico` | Idade, gênero, países, cidades (com estado), aparelhos, onde assistem, termos de busca |
 | `agendar_video` | **Altera o canal:** programa um vídeo privado para ir ao ar numa data e hora de Brasília |
 | `editar_video` | **Altera o canal:** muda título, descrição e/ou tags de um vídeo |
+| `enviar_video` | **Altera o canal:** sobe um vídeo novo a partir de um **link** (Google Drive com "Qualquer pessoa com o link", Dropbox ou link direto). Entra privado ou programado. Usa a mesma fila e o mesmo limite diário do "Enviar vídeo" do site |
+| `envios_recentes` | Últimos envios (site e Claude), com situação, link do Studio e quantos envios ainda cabem hoje |
 | `metricas_diarias` | Views, minutos, duração média, inscritos +/−, curtidas, compart. por dia |
 | `metricas_por_video` | Tudo por vídeo no período, incluindo % média assistida |
 | `melhores_videos` | Ranking com nota 0–100 |

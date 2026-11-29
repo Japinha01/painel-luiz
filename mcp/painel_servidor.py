@@ -133,12 +133,36 @@ def chamar(nome: str, args: dict, fresco: bool = False):
 
 
 # ---------------------------------------------------------------- armazenamento
-_lock_arq = threading.Lock()
+_lock_arq = threading.RLock()
+try:
+    import fcntl  # trava entre processos: o MCP (enviar_video) também grava agendamentos.json
+except ImportError:  # Windows
+    fcntl = None
+
+
+class _Trava:
+    """Trava da pasta dados/ válida entre threads e entre o site e o MCP."""
+    def __enter__(self):
+        _lock_arq.acquire()
+        self.f = None
+        if fcntl:
+            try:
+                DADOS.mkdir(parents=True, exist_ok=True)
+                self.f = open(DADOS / ".trava", "a")
+                fcntl.flock(self.f, fcntl.LOCK_EX)
+            except OSError:
+                self.f = None
+        return self
+
+    def __exit__(self, *a):
+        if self.f:
+            self.f.close()
+        _lock_arq.release()
 
 
 def ler(nome, padrao):
     p = DADOS / nome
-    with _lock_arq:
+    with _Trava():
         if not p.exists():
             return padrao
         try:
@@ -150,7 +174,7 @@ def ler(nome, padrao):
 def gravar(nome, obj):
     p = DADOS / nome
     tmp = p.with_suffix(".tmp")
-    with _lock_arq:
+    with _Trava():
         tmp.write_text(json.dumps(obj, ensure_ascii=False), "utf-8")
         os.replace(tmp, p)
 
@@ -158,7 +182,7 @@ def gravar(nome, obj):
 def alterar(nome, padrao, fn):
     """Lê, altera e grava sob a mesma trava (evita perder escrita concorrente)."""
     p = DADOS / nome
-    with _lock_arq:
+    with _Trava():
         try:
             atual = json.loads(p.read_text("utf-8")) if p.exists() else padrao
         except Exception:
@@ -1070,7 +1094,7 @@ def main():
     DADOS.mkdir(parents=True, exist_ok=True)
     # se o serviço reiniciou no meio de um envio, marca como erro
     alterar("agendamentos.json", [], lambda l: [x.update(status="erro", erro="O servidor reiniciou durante o envio.")
-                                                  for x in l if x.get("status") in ("recebendo", "enviando")])
+                                                  for x in l if x.get("status") in ("recebendo", "enviando") and x.get("origem") != "mcp"])
     for p in (DADOS / "envios").glob("*.bin") if (DADOS / "envios").exists() else []:
         p.unlink(missing_ok=True)
     srv = ThreadingHTTPServer((HOST, PORTA), Painel)
