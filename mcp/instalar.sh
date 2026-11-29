@@ -12,7 +12,7 @@ if [[ -z "$DOMINIO" || -z "$EMAIL" ]]; then
 fi
 [[ $EUID -eq 0 ]] || { echo "Rode como root (ou com sudo)."; exit 1; }
 cd "$(dirname "$0")"
-for f in comum.py servidor.py painel_servidor.py requirements.txt painel/index.html painel/app.js; do [[ -f $f ]] || { echo "Falta $f nesta pasta."; exit 1; }; done
+for f in comum.py servidor.py painel_servidor.py cidades_br.json requirements.txt painel/index.html painel/app.js painel/mapa_brasil.js; do [[ -f $f ]] || { echo "Falta $f nesta pasta."; exit 1; }; done
 
 APP=/opt/youtube-mcp
 PORTA=8811
@@ -41,7 +41,7 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || { 
 echo "==> 3/7 Copiando o código para $APP"
 id "$USUARIO" &>/dev/null || useradd --system --home "$APP" --shell /usr/sbin/nologin "$USUARIO"
 mkdir -p "$APP"
-cp comum.py servidor.py painel_servidor.py requirements.txt "$APP"/
+cp comum.py servidor.py painel_servidor.py cidades_br.json requirements.txt "$APP"/
 mkdir -p "$APP/painel" "$APP/dados"
 cp -r painel/. "$APP/painel/"
 python3 -m venv "$APP/.venv"

@@ -466,13 +466,70 @@ function renderPublico(){
   const regiao = new Intl.DisplayNames(["pt-BR"], {type:"region"});
   const paises = asArr(P.paises).map(r => { let nome = r.country; try { nome = regiao.of(r.country) || r.country; } catch(e){} return {label:nome, v:n(r.views)}; }).filter(x => x.v > 0);
   lista("paises", paises, viewsPct(paises), "Sem dados no período.");
-  const cid = mapa(P.cidades, "city"); lista("cidades", cid, viewsPct(cid), "Poucas views por cidade para o YouTube mostrar.");
   const ap = mapa(P.dispositivos, "deviceType", DEVICE_NAMES); lista("aparelhos", ap, viewsPct(ap), "Sem dados no período.");
   const so = mapa(P.sistemas, "operatingSystem", OS_NAMES).slice(0, 6); lista("sistemas", so, viewsPct(so), "Sem dados no período.");
   const ond = mapa(P.onde_assistiu, "insightPlaybackLocationType", PLAYBACK_NAMES); lista("ondeAssiste", ond, viewsPct(ond), "Sem dados no período.");
   const ext = mapa(P.sites_externos, "insightTrafficSourceDetail"); lista("sitesExt", ext, it => fmt.format(it.v) + " views", "Nenhuma view vinda de fora do YouTube.");
   const tb = mapa(P.termos_busca, "insightTrafficSourceDetail"); lista("termosBusca", tb, it => fmt.format(it.v) + (it.v === 1 ? " view" : " views"), "Ninguém chegou pela busca no período.");
-  if (S.data.publico.status === "loading" && !S.data.publico.rows) ["demoGenero","demoIdade","paises","cidades","aparelhos","sistemas","ondeAssiste","sitesExt","termosBusca"].forEach(id => vazio(id, "Carregando…"));
+  renderMapa();
+  if (S.data.publico.status === "loading" && !S.data.publico.rows) ["demoGenero","demoIdade","paises","aparelhos","sistemas","ondeAssiste","sitesExt","termosBusca"].forEach(id => vazio(id, "Carregando…"));
+}
+
+// ---------- mapa do público (cidades -> estados) ----------
+let mapaPer = store.get("mapaPer", "painel"); const mapaCache = {};
+function mapaDados(){
+  if (mapaPer === "painel") return {st: S.data.publico.status, P: S.data.publico.rows};
+  const c = mapaCache[mapaPer];
+  if (!c && mapaPer === "tudo" && S.data.videos.status === "loading") return {st:"loading", P:null};
+  if (!c){
+    mapaCache[mapaPer] = {st:"loading", P:null};
+    // "Desde o início" = desde o vídeo mais antigo da lista (o canal é de 2011 e períodos longos deixam o YouTube lento)
+    const pubs = asArr(S.data.videos.rows).map(v => v.publicado).filter(Boolean).sort();
+    const fim = range(1).fim, ini = mapaPer === "tudo" ? (pubs[0] || range(730).inicio) : range(365).inicio;
+    api("/api/dados/perfil_do_publico?" + new URLSearchParams({inicio:ini, fim})).then(j => { mapaCache[mapaPer] = {st:"ok", P:j.dados}; scheduleRender(); },
+      e => { mapaCache[mapaPer] = {st:"error", P:null, err:e}; scheduleRender(); });
+    return mapaCache[mapaPer];
+  }
+  return c;
+}
+function renderMapa(){
+  const sel = $("mapaPer"); if (sel.value !== mapaPer) sel.value = mapaPer;
+  if (!sel.dataset.ok){ sel.dataset.ok = 1; sel.addEventListener("change", () => { mapaPer = sel.value; store.set("mapaPer", mapaPer); scheduleRender(); }); }
+  const {st, P, err} = mapaDados(); const dados = P && !Array.isArray(P) ? P : {};
+  const cids = asArr(dados.cidades).filter(c => n(c.views) > 0);
+  const ests = asArr(dados.estados_pelas_cidades);
+  const box = $("mapaBR");
+  if (typeof BR_MAPA === "undefined"){ box.innerHTML = '<div class="empty">Mapa não carregou.</div>'; return; }
+  const M = BR_MAPA, pr = M.proj, NS = "http://www.w3.org/2000/svg";
+  const xy = (lat, lon) => [(((lon - pr.lon0) * pr.k) - pr.minx) * pr.s, ((-(lat - pr.lat0)) - pr.miny) * pr.s];
+  const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 " + M.w + " " + M.h); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Mapa do Brasil com as views por estado e cidade");
+  const porUF = {}; ests.forEach(e => porUF[e.uf] = e);
+  const maxE = Math.max(1, ...ests.map(e => n(e.views)));
+  const tot = cids.reduce((a,c) => a + n(c.views), 0) || 1;
+  for (const u of M.ufs){
+    const p = document.createElementNS(NS, "path"); p.setAttribute("d", u.d); p.setAttribute("class", "uf");
+    const e = porUF[u.uf]; const f = e ? 25 + 75 * Math.sqrt(n(e.views) / maxE) : 0;
+    p.style.fill = e ? "color-mix(in srgb, var(--accent) " + f.toFixed(0) + "%, var(--line))" : "var(--line)";
+    const t = document.createElementNS(NS, "title"); t.textContent = u.nome + (e ? ": " + fmt.format(n(e.views)) + " views em " + e.cidades + (e.cidades > 1 ? " cidades" : " cidade") : ": sem views registradas");
+    p.appendChild(t); svg.appendChild(p);
+  }
+  const maxC = Math.max(1, ...cids.map(c => n(c.views)));
+  for (const c of cids.filter(c => c.lat != null).sort((a,b) => n(b.views) - n(a.views))){
+    const [x, y] = xy(n(c.lat), n(c.lon));
+    const ci = document.createElementNS(NS, "circle"); ci.setAttribute("cx", x.toFixed(1)); ci.setAttribute("cy", y.toFixed(1));
+    ci.setAttribute("r", (3 + 13 * Math.sqrt(n(c.views) / maxC)).toFixed(1)); ci.setAttribute("class", "cid");
+    const t = document.createElementNS(NS, "title"); t.textContent = c.city + " (" + c.uf + "): " + fmt.format(n(c.views)) + " views"; ci.appendChild(t); svg.appendChild(ci);
+  }
+  box.textContent = ""; box.appendChild(svg);
+  const vazio = (id, msg) => { $(id).className = ""; $(id).innerHTML = '<div class="empty"></div>'; $(id).firstChild.textContent = msg; };
+  if (st === "loading" && !P){ vazio("estados", "Carregando…"); vazio("cidades", "Carregando…"); return; }
+  if (st === "error" && !P){ vazio("estados", errCopy(err)); $("cidades").textContent = ""; return; }
+  const estItems = ests.map(e => ({label: e.estado, v: n(e.views)}));
+  const totE = estItems.reduce((a,x) => a + x.v, 0) || 1;
+  estItems.length ? hbars($("estados"), estItems, it => fmt.format(it.v) + " · " + fmt1.format(it.v / totE * 100) + "%") : vazio("estados", "Nenhuma cidade com views suficientes neste período. Tente “Desde o início”.");
+  const cidItems = cids.slice(0, 15).map(c => ({label: c.city + (c.uf ? " · " + c.uf : ""), v: n(c.views)}));
+  cidItems.length ? hbars($("cidades"), cidItems, it => fmt.format(it.v) + " · " + fmt1.format(it.v / tot * 100) + "%") : $("cidades").textContent = "";
 }
 
 // ---------- retenção ----------
