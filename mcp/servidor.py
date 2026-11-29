@@ -22,6 +22,7 @@ mcp = MCPServer(
     ),
 )
 _yt: YouTube | None = None
+_yt_coment: YouTube | None = None
 
 
 def yt() -> YouTube:
@@ -29,6 +30,18 @@ def yt() -> YouTube:
     if _yt is None:
         _yt = YouTube()
     return _yt
+
+
+def yt_comentarios() -> YouTube:
+    """A API de comentários exige a permissão youtube.force-ssl, até para ler: usa o token de escrita."""
+    global _yt_coment
+    tok = os.environ.get("YT_ESCRITA_REFRESH_TOKEN")
+    if not tok:
+        raise ToolError("Ler comentários precisa da permissão de comentários do Google: rode `python autorizar.py --escrita` e "
+                        "coloque YT_ESCRITA_REFRESH_TOKEN no .env da VPS (README, seção E).")
+    if _yt_coment is None:
+        _yt_coment = YouTube(refresh_token=tok)
+    return _yt_coment
 
 
 def _periodo(inicio: str | None, fim: str | None, dias: int = 28) -> tuple[str, str]:
@@ -107,7 +120,7 @@ def _coment(c: dict) -> dict:
 @mcp.tool(description="Comentários mais recentes do canal (ou de um vídeo, com video_id), cada um com as respostas, o vídeo e se o canal já respondeu. Só leitura.")
 def comentarios_recentes(limite: int = 50, video_id: str | None = None) -> list[dict]:
     canal_id = yt().canal()["id"]
-    threads = yt().comentarios(video_id, max(1, min(limite, 500)))
+    threads = yt_comentarios().comentarios(video_id, max(1, min(limite, 500)))
     titulos = _titulos(list({t["snippet"].get("videoId") for t in threads if t["snippet"].get("videoId")}))
     out = []
     for t in threads:

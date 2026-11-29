@@ -87,7 +87,7 @@ Na aba **Antes de postar**: o site monta o pedido de avaliação (com o históri
 
 ## E. Permissão de escrita: agendador de upload e responder/apagar comentários (opcional)
 
-Ler comentários e ver os vídeos programados já funciona. Enviar vídeos e responder ou apagar comentários fica desligado até você fazer isto:
+Ver os vídeos programados já funciona com a autorização de leitura. A aba Comentários (até para só ler), responder ou apagar comentários e enviar vídeos ficam desligados até você fazer isto — o Google exige a permissão de comentários até para listar:
 
 1. No Google Cloud do projeto, em **Tela de consentimento OAuth → Acesso a dados**, adicione os escopos `https://www.googleapis.com/auth/youtube.upload` e `https://www.googleapis.com/auth/youtube.force-ssl`.
 2. No seu PC, na pasta do projeto: `python autorizar.py --escrita` → entre com a conta do canal e aceite.

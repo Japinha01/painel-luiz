@@ -30,9 +30,11 @@ def ler_cliente() -> dict:
 
 
 class YouTube:
-    def __init__(self):
+    def __init__(self, refresh_token: str | None = None):
         self.salvar = False
-        if os.environ.get("YT_REFRESH_TOKEN"):
+        if refresh_token:
+            self.tok = {"refresh_token": refresh_token}
+        elif os.environ.get("YT_REFRESH_TOKEN"):
             self.tok = {"refresh_token": os.environ["YT_REFRESH_TOKEN"]}
         elif TOKEN.exists():
             self.tok = json.loads(TOKEN.read_text())
