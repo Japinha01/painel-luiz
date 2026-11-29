@@ -110,20 +110,44 @@ function loadAll(fresh){
 }
 
 // ---------- abas ----------
-const TABS_SIMPLE = [["geral","Visão geral"],["recs","Recomendações"],["comentarios","Comentários"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
-const TABS_DETAIL = [["geral","Visão geral"],["videos","Vídeos"],["comentarios","Comentários"],["audiencia","Audiência"],["retencao","Retenção"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
+const SECOES = [
+  {id:"numeros", label:"Números", abas:[["geral","Visão geral"],["videos","Vídeos",1],["audiencia","Audiência",1],["retencao","Retenção",1]]},
+  {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["agendar","Agendados"]]},
+  {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"]]},
+  {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
+];
+const abasVisiveis = (sec) => sec.abas.filter(a => !a[2] || S.mode === "detalhado");
+const secaoDa = (tab) => SECOES.find(s => s.abas.some(a => a[0] === tab)) || SECOES[0];
+const ultimaAba = {};
+function irPara(id){
+  S.tab = id; store.set("bc.tab", id); ultimaAba[secaoDa(id).id] = id;
+  renderTabs(); render();
+  if (id === "comentarios" && typeof loadComentarios === "function") loadComentarios(false);
+}
+function botaoAba(label, ativo, comPonto, onclick){
+  const b = document.createElement("button"); b.type = "button";
+  b.setAttribute("role","tab"); b.textContent = label; b.setAttribute("aria-selected", String(ativo));
+  if (comPonto){ const d = document.createElement("span"); d.className = "dot"; d.title = "Recado novo"; b.appendChild(d); }
+  b.onclick = onclick; return b;
+}
 function renderTabs(){
-  const list = S.mode === "detalhado" ? TABS_DETAIL : TABS_SIMPLE;
-  if (!list.some(t => t[0] === S.tab)) S.tab = "geral";
+  if (!SECOES.some(s => abasVisiveis(s).some(a => a[0] === S.tab))) S.tab = "geral";
+  const atual = secaoDa(S.tab);
   const nav = $("tabs"); nav.textContent = "";
-  for (const [id,label] of list){
-    const b = document.createElement("button");
-    b.setAttribute("role","tab"); b.textContent = label;
-    if (id === "recados" && rcUnread && S.tab !== "recados"){ const d = document.createElement("span"); d.className = "dot"; d.title = "Recado novo"; b.appendChild(d); }
-    b.setAttribute("aria-selected", String(id === S.tab));
-    b.onclick = () => { S.tab = id; store.set("bc.tab", id); renderTabs(); render(); if (id === "comentarios" && typeof loadComentarios === "function") loadComentarios(false); };
-    nav.appendChild(b);
+  for (const sec of SECOES){
+    const ponto = sec.id === "conversas" && rcUnread && S.tab !== "recados";
+    nav.appendChild(botaoAba(sec.label, sec === atual, ponto, () => {
+      const vis = abasVisiveis(sec);
+      irPara(vis.some(a => a[0] === ultimaAba[sec.id]) ? ultimaAba[sec.id] : vis[0][0]);
+    }));
   }
+  const sub = $("subtabs"); sub.textContent = "";
+  const vis = abasVisiveis(atual);
+  sub.hidden = vis.length < 2;
+  for (const [id, label] of vis){
+    sub.appendChild(botaoAba(label, id === S.tab, id === "recados" && rcUnread && S.tab !== "recados", () => irPara(id)));
+  }
+  const ativo = sub.querySelector('[aria-selected="true"]'); if (ativo && ativo.scrollIntoView) ativo.scrollIntoView({block:"nearest", inline:"nearest"});
   document.querySelectorAll("section[data-tab]").forEach(s => { s.hidden = s.dataset.tab !== S.tab; });
   $("modeSimple").setAttribute("aria-pressed", String(S.mode === "simples"));
   $("modeDetail").setAttribute("aria-pressed", String(S.mode === "detalhado"));
