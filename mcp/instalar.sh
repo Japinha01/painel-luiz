@@ -144,7 +144,7 @@ Description=Backup diario dos dados do painel
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'tar -czf /var/backups/youtube-painel/dados-\$\$(date +%%F).tar.gz --exclude=envios -C $APP dados && find /var/backups/youtube-painel -name "dados-*.tar.gz" -mtime +14 -delete'
+ExecStart=/bin/bash -c 'tar -czf /var/backups/youtube-painel/dados-\$\$(date +%%F).tar.gz --exclude=envios --exclude=envios-mcp -C $APP dados && find /var/backups/youtube-painel -name "dados-*.tar.gz" -mtime +14 -delete'
 EOF
 cat > /etc/systemd/system/youtube-painel-backup.timer <<EOF
 [Unit]

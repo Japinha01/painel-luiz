@@ -1004,11 +1004,11 @@ function renderProgramados(box, max){
     box.appendChild(r);
   }
 }
-const AG_STATUS = {recebendo:["recebendo","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"], excluido:["excluído","neutral"]};
+const AG_STATUS = {recebendo:["recebendo","warn"], baixando:["baixando do link","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"], excluido:["excluído","neutral"]};
 async function loadAgenda(){
   try{ const j = await api("/api/agendamentos"); agItems = j.itens || []; agConf = !!j.configurado; agCota = {limite:j.limite, usados:j.usados_hoje, renova:j.renova_em}; }catch(e){ agConf = false; }
   if (S.tab === "agendar" || S.tab === "upload") renderAgenda();
-  const pendente = agItems.some(x => x.status === "recebendo" || x.status === "enviando");
+  const pendente = agItems.some(x => x.status === "recebendo" || x.status === "baixando" || x.status === "enviando");
   if (pendente) setTimeout(loadAgenda, 5000);
   else if (agPendenteAntes) loadProgramados(true);  // um envio terminou: atualiza a lista de programados
   agPendenteAntes = pendente;

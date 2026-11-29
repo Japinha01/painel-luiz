@@ -6,8 +6,15 @@ Uso remoto (conector personalizado no claude.ai):
     -> URL do conector: https://meu-mcp.exemplo.com/<MCP_SEGREDO>/mcp
 """
 import datetime as dt
+import ipaddress
 import os
+import re
+import socket
 import statistics
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
@@ -17,8 +24,9 @@ from comum import ToolError, YouTube, segundos_iso
 mcp = MCPServer(
     name="youtube-metricas",
     instructions=(
-        "Ferramentas para o canal do YouTube autorizado. Quase todas só leem; agendar_video e editar_video ALTERAM o canal: "
-        "antes de chamar, confirme com o usuário o vídeo (título) e o que vai mudar. Datas no formato AAAA-MM-DD; horários de Brasília. "
+        "Ferramentas para o canal do YouTube autorizado. Quase todas só leem; enviar_video, agendar_video e editar_video ALTERAM o canal: "
+        "antes de chamar, confirme com o usuário o vídeo (título) e o que vai mudar. enviar_video recebe um LINK do arquivo "
+        "(Google Drive com 'qualquer pessoa com o link', Dropbox ou link direto), não o arquivo em si. Datas no formato AAAA-MM-DD; horários de Brasília. "
         "Impressões e CTR de miniatura NÃO existem na YouTube Analytics API: para isso use o CSV do Studio. "
         "Resultados de testes A/B (Testar e comparar) também só aparecem no Studio."
     ),
@@ -358,12 +366,7 @@ def _resposta(r: dict, antes: dict) -> dict:
             "studio": f"https://studio.youtube.com/video/{r.get('id')}/edit"}
 
 
-@mcp.tool(annotations=_ESCRITA, description=(
-    "AGENDA a publicação de um vídeo do canal: ele fica privado e o YouTube o deixa público sozinho na data e hora "
-    "(horário de Brasília). data_hora no formato AAAA-MM-DD HH:MM, pelo menos 15 minutos no futuro. Só funciona em vídeo "
-    "que ainda não foi publicado (privado ou já programado; serve também para mudar a data de um programado). "
-    "Use listar_videos ou videos_agendados para achar o video_id e confirme com o usuário antes de chamar."))
-def agendar_video(video_id: str, data_hora: str) -> dict:
+def _data_hora(data_hora: str) -> dt.datetime:
     try:
         quando = dt.datetime.fromisoformat(data_hora.strip().replace("T", " ").replace("/", "-"))
     except ValueError:
@@ -374,6 +377,36 @@ def agendar_video(video_id: str, data_hora: str) -> dict:
         raise ToolError("Escolha um horário pelo menos 15 minutos no futuro.")
     if quando > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=365 * 2):
         raise ToolError("Data longe demais: o YouTube aceita no máximo uns 2 anos à frente.")
+    return quando
+
+
+def _titulo_ok(titulo: str) -> str:
+    titulo = titulo.strip()
+    if not titulo or len(titulo) > 100 or "<" in titulo or ">" in titulo:
+        raise ToolError("O título precisa ter de 1 a 100 caracteres e não pode ter < ou >.")
+    return titulo
+
+
+def _descricao_ok(descricao: str) -> str:
+    if len(descricao) > 5000 or "<" in descricao or ">" in descricao:
+        raise ToolError("A descrição pode ter até 5000 caracteres e não pode ter < ou >.")
+    return descricao
+
+
+def _tags_ok(tags: list[str]) -> list[str]:
+    tags = [t.strip().lstrip("#") for t in tags if t and t.strip()][:30]
+    if sum(len(t) + 2 for t in tags) > 500:
+        raise ToolError("As tags somadas passam de 500 caracteres: tire algumas.")
+    return tags
+
+
+@mcp.tool(annotations=_ESCRITA, description=(
+    "AGENDA a publicação de um vídeo do canal: ele fica privado e o YouTube o deixa público sozinho na data e hora "
+    "(horário de Brasília). data_hora no formato AAAA-MM-DD HH:MM, pelo menos 15 minutos no futuro. Só funciona em vídeo "
+    "que ainda não foi publicado (privado ou já programado; serve também para mudar a data de um programado). "
+    "Use listar_videos ou videos_agendados para achar o video_id e confirme com o usuário antes de chamar."))
+def agendar_video(video_id: str, data_hora: str) -> dict:
+    quando = _data_hora(data_hora)
     y = yt_escrita()
     v = y.video_para_editar(video_id)
     sn, st = v["snippet"], v["status"]
@@ -396,23 +429,202 @@ def editar_video(video_id: str, titulo: str | None = None, descricao: str | None
     v = y.video_para_editar(video_id)
     sn = _snippet_mantido(v["snippet"])
     if titulo is not None:
-        titulo = titulo.strip()
-        if not titulo or len(titulo) > 100 or "<" in titulo or ">" in titulo:
-            raise ToolError("O título precisa ter de 1 a 100 caracteres e não pode ter < ou >.")
-        sn["title"] = titulo
+        sn["title"] = _titulo_ok(titulo)
     if descricao is not None:
-        if len(descricao) > 5000 or "<" in descricao or ">" in descricao:
-            raise ToolError("A descrição pode ter até 5000 caracteres e não pode ter < ou >.")
-        sn["description"] = descricao
+        sn["description"] = _descricao_ok(descricao)
     if tags is not None:
-        tags = [t.strip().lstrip("#") for t in tags if t and t.strip()][:30]
-        if sum(len(t) + 2 for t in tags) > 500:
-            raise ToolError("As tags somadas passam de 500 caracteres: tire algumas.")
-        sn["tags"] = tags
+        sn["tags"] = _tags_ok(tags)
     return _resposta(y.salvar_video(video_id, sn, _status_mantido(v["status"])), v["snippet"])
 
 
+# ---------------------------------------------------------------- envio de vídeo (altera o canal)
+# O Claude não consegue mandar o arquivo pelo conector: enviar_video baixa o vídeo de um LINK e manda ao YouTube
+# com o mesmo código do "Enviar vídeo" do site (mesma lista agendamentos.json e mesmo limite por dia).
+_ENVIO = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
+MAX_BAIXAR = 4 * 1024 * 1024 * 1024  # 4 GB, igual ao site
+_ESPERA_SEG = 90  # quanto a ferramenta espera o envio terminar antes de responder "ainda enviando"
+
+
+def _painel():
+    """Funções do site (import tardio: o painel_servidor importa este arquivo)."""
+    import painel_servidor
+    return painel_servidor
+
+
+def _link_direto(url: str) -> str:
+    """Troca links de compartilhamento do Google Drive e do Dropbox pelo link de download."""
+    u = urllib.parse.urlparse(url.strip())
+    host = (u.hostname or "").lower()
+    if host in ("drive.google.com", "docs.google.com"):
+        m = re.search(r"/d/([A-Za-z0-9_-]{10,})", u.path)
+        fid = m.group(1) if m else (urllib.parse.parse_qs(u.query).get("id") or [None])[0]
+        if fid:
+            return f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
+    if host.endswith("dropbox.com"):
+        q = dict(urllib.parse.parse_qsl(u.query))
+        q.pop("dl", None)
+        q["raw"] = "1"
+        return urllib.parse.urlunparse(u._replace(query=urllib.parse.urlencode(q)))
+    return url.strip()
+
+
+def _endereco_publico(url: str) -> None:
+    """Só baixa de endereço público da internet (nunca da própria VPS ou da rede interna)."""
+    u = urllib.parse.urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise ToolError("O link precisa começar com https:// (ou http://).")
+    try:
+        ips = {i[4][0] for i in socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80))}
+    except socket.gaierror:
+        raise ToolError(f"Não achei o endereço {u.hostname}.") from None
+    for ip in ips:
+        if not ipaddress.ip_address(ip.split("%")[0]).is_global:
+            raise ToolError("Esse link aponta para um endereço interno. Use um link público (Drive, Dropbox...).")
+
+
+class _Redirecionar(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _endereco_publico(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_baixador = urllib.request.build_opener(_Redirecionar)
+
+
+def _baixar(url: str, destino) -> tuple[str, int]:
+    """Baixa o vídeo para destino. Devolve (tipo, tamanho)."""
+    _endereco_publico(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (youtube-mcp)"})
+    try:
+        r = _baixador.open(req, timeout=60)
+    except urllib.error.HTTPError as e:
+        raise ToolError(f"O link respondeu {e.code}. Confira se ele está aberto para qualquer pessoa.") from None
+    except urllib.error.URLError as e:
+        raise ToolError(f"Não consegui abrir o link: {e.reason}") from None
+    with r:
+        tipo = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        tam = int(r.headers.get("Content-Length") or 0)
+        if tam > MAX_BAIXAR:
+            raise ToolError("O vídeo passa de 4 GB.")
+        total, primeiro = 0, True
+        with open(destino, "wb") as f:
+            while True:
+                bloco = r.read(1 << 20)
+                if not bloco:
+                    break
+                if primeiro:
+                    primeiro = False
+                    if not _painel().parece_video(bloco[:16]):
+                        if "html" in tipo:
+                            raise ToolError("O link abriu uma página, não o arquivo. No Google Drive, compartilhe como "
+                                            "'Qualquer pessoa com o link'; arquivos muito grandes do Drive às vezes pedem "
+                                            "confirmação e não baixam sozinhos (use Dropbox ou link direto).")
+                        raise ToolError("O arquivo do link não é um vídeo (MP4, MOV, WebM...). Nada foi enviado ao YouTube.")
+                total += len(bloco)
+                if total > MAX_BAIXAR:
+                    raise ToolError("O vídeo passa de 4 GB.")
+                f.write(bloco)
+    if not total:
+        raise ToolError("O link veio vazio.")
+    if not tipo.startswith("video/"):
+        tipo = "video/mp4" if tipo in ("", "application/octet-stream", "binary/octet-stream") else "video/*"
+    return tipo, total
+
+
+def _envio_resumo(x: dict) -> dict:
+    quando = x.get("publicar_em")
+    br = dt.datetime.fromisoformat(quando.replace("Z", "+00:00")).astimezone(FUSO_BR).strftime("%d/%m/%Y %H:%M") if quando else None
+    out = {"id": x["id"], "titulo": x.get("titulo"), "situacao": x.get("status"), "por": x.get("autor"),
+           "criado_em": x.get("criado_em"), "vai_ao_ar_brasilia": br, "tamanho_mb": round((x.get("tamanho") or 0) / 1048576, 1),
+           "video_id": x.get("video_id"), "erro": x.get("erro")}
+    if x.get("video_id"):
+        out["studio"] = f"https://studio.youtube.com/video/{x['video_id']}/edit"
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def _trabalho_envio(item: dict, url: str, caminho) -> None:
+    p = _painel()
+    try:
+        tipo, tam = _baixar(url, caminho)
+    except Exception as e:  # noqa: BLE001 - a mensagem vai para quem pediu
+        p._marcar(item["id"], status="erro", erro=str(e)[:500], terminado_em=p.agora_iso())
+        caminho.unlink(missing_ok=True)
+        return
+    p._marcar(item["id"], status="enviando", tamanho=tam)
+    p.enviar_para_youtube(item, caminho, tipo)  # marca "enviado"/"agendado" ou "erro" e apaga o arquivo
+
+
+@mcp.tool(annotations=_ENVIO, description=(
+    "ENVIA (sobe) um vídeo novo para o canal a partir de um LINK do arquivo: Google Drive compartilhado como "
+    "'Qualquer pessoa com o link', Dropbox ou link direto para o .mp4/.mov. O vídeo entra PRIVADO; com data_hora "
+    "(AAAA-MM-DD HH:MM, Brasília, pelo menos 15 min no futuro) ele fica programado e vai ao ar sozinho. "
+    "Título até 100 caracteres, descrição até 5000, sem < ou >; tags é uma lista de textos. Usa a mesma fila e o mesmo "
+    "limite diário do 'Enviar vídeo' do site. Confirme com o usuário título, descrição, tags e data antes de chamar. "
+    "Se a resposta vier com situacao 'baixando' ou 'enviando', acompanhe com envios_recentes."))
+def enviar_video(url: str, titulo: str, descricao: str = "", tags: list[str] | None = None, data_hora: str | None = None) -> dict:
+    titulo = _titulo_ok(titulo)
+    descricao = _descricao_ok(descricao or "")
+    tags = _tags_ok(tags or [])
+    publicar = _data_hora(data_hora).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if data_hora else None
+    p = _painel()
+    if not p.upload_configurado():
+        raise ToolError("Enviar vídeos precisa da permissão de escrita: rode `python autorizar.py --escrita` e "
+                        "coloque YT_ESCRITA_REFRESH_TOKEN no .env da VPS (README, seção E).")
+    usados, renova = p.envios_hoje()
+    if usados >= p.LIMITE_ENVIOS_DIA:
+        raise ToolError(f"Limite de {p.LIMITE_ENVIOS_DIA} envios por dia atingido. Libera de novo às "
+                        f"{renova.astimezone(FUSO_BR):%H:%M} (Brasília). Dá para enviar pelo YouTube Studio.")
+    link = _link_direto(url)
+    _endereco_publico(link)
+    nome_arq = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])[:120] or "link"
+    item = {"id": p.novo_id(), "autor": "Claude (conector)", "origem": "mcp", "criado_em": p.agora_iso(), "titulo": titulo,
+            "descricao": descricao, "tags": tags, "publicar_em": publicar, "arquivo": nome_arq, "tamanho": 0,
+            "status": "baixando", "video_id": None}
+    pasta = p.DADOS / "envios-mcp"  # separada da do site: o site apaga envios/ quando reinicia
+    pasta.mkdir(parents=True, exist_ok=True)
+    caminho = pasta / f"{item['id']}.bin"
+    p.alterar("agendamentos.json", [], lambda l: l.append(item))
+    p.registrar("Claude (conector)", "enviou vídeo", titulo + (f" (programado para {publicar})" if publicar else ""))
+    t = threading.Thread(target=_trabalho_envio, args=(item, link, caminho), daemon=True)
+    t.start()
+    t.join(_ESPERA_SEG)
+    atual = next((x for x in p.ler("agendamentos.json", []) if x["id"] == item["id"]), item)
+    if atual.get("status") == "erro":
+        raise ToolError(f"O envio falhou: {atual.get('erro') or 'erro desconhecido'}")
+    r = _envio_resumo(atual)
+    if atual.get("status") in ("baixando", "enviando"):
+        r["aviso"] = "Ainda em andamento. Consulte envios_recentes daqui a pouco."
+    elif atual.get("status") in ("enviado", "agendado"):
+        r["aviso"] = ("O YouTube ainda processa o vídeo por alguns minutos. Vídeos enviados por app não verificado "
+                      "podem ficar travados como privados: confira no Studio.")
+    return r
+
+
+@mcp.tool(description="Últimos envios de vídeo (pelo site ou pelo enviar_video): título, situação (baixando, enviando, "
+                      "enviado, agendado, erro), quem enviou, data programada, link do Studio e o erro, se houve. "
+                      "Mostra também quantos envios ainda cabem hoje. Só leitura.")
+def envios_recentes(limite: int = 10) -> dict:
+    p = _painel()
+    usados, renova = p.envios_hoje()
+    itens = sorted(p.ler("agendamentos.json", []), key=lambda a: a.get("criado_em", ""), reverse=True)[:max(1, min(limite, 50))]
+    return {"limite_dia": p.LIMITE_ENVIOS_DIA, "usados_hoje": usados, "renova_brasilia": f"{renova.astimezone(FUSO_BR):%d/%m %H:%M}",
+            "envios": [_envio_resumo(x) for x in itens]}
+
+
+def _limpar_envios_parados():
+    """Se o MCP reiniciou no meio de um envio feito por ele, marca como erro e apaga o arquivo baixado."""
+    try:
+        p = _painel()
+        p.alterar("agendamentos.json", [], lambda l: [x.update(status="erro", erro="O servidor reiniciou durante o envio.")
+                                                       for x in l if x.get("origem") == "mcp" and x.get("status") in ("baixando", "enviando")])
+        for arq in (p.DADOS / "envios-mcp").glob("*.bin"):
+            arq.unlink(missing_ok=True)
+    except Exception as e:  # noqa: BLE001
+        print("limpeza de envios:", repr(e), flush=True)
+
+
 if __name__ == "__main__":
+    _limpar_envios_parados()
     if os.environ.get("MCP_TRANSPORTE", "stdio") == "http":
         from mcp.server.transport_security import TransportSecuritySettings
 
