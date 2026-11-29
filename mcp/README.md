@@ -106,7 +106,7 @@ Ver os vídeos programados já funciona com a autorização de leitura. A aba Co
 | Ver se está rodando | `systemctl status youtube-mcp youtube-painel` |
 | Ver os erros recentes | `journalctl -u youtube-mcp -n 50` (site: `-u youtube-painel`) |
 | Reiniciar | `systemctl restart youtube-mcp youtube-painel` |
-| Mudar o limite de envios por dia (padrão 4) | acrescente `PAINEL_ENVIOS_DIA=3` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
+| Mudar o limite de envios por dia (padrão 20; o Google libera 100) | acrescente `PAINEL_ENVIOS_DIA=30` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
 | Trocar a senha do site | edite `PAINEL_SENHA` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
 | Avaliações, recados e envios | ficam em `/opt/youtube-mcp/dados/` (faça cópia de vez em quando) |
 | Ver a URL de novo | `grep SEGREDO /opt/youtube-mcp/.env` |

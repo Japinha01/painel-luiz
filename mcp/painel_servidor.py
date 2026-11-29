@@ -286,7 +286,7 @@ def _token_escrita_env():
     return os.environ.get("YT_ESCRITA_REFRESH_TOKEN") or os.environ.get("YT_UPLOAD_REFRESH_TOKEN")
 
 
-LIMITE_ENVIOS_DIA = int(os.environ.get("PAINEL_ENVIOS_DIA", 4))  # cada envio gasta ~1/6 da cota diária da API
+LIMITE_ENVIOS_DIA = int(os.environ.get("PAINEL_ENVIOS_DIA", 20))  # o Google libera 100 envios/dia; o painel trava antes, contra envio repetido sem querer
 
 
 def _dia_da_cota():
