@@ -147,6 +147,16 @@ EOF
   fi
 }
 
+ip_do_dominio() {  # pergunta direto a DNS públicos (o cache local da VPS pode guardar um "não existe" antigo)
+  local ip=""
+  if command -v dig >/dev/null; then
+    ip=$(dig +short +time=3 +tries=1 A "$1" @1.1.1.1 2>/dev/null | grep -E '^[0-9.]+$' | head -1)
+    [[ -n "$ip" ]] || ip=$(dig +short +time=3 +tries=1 A "$1" @8.8.8.8 2>/dev/null | grep -E '^[0-9.]+$' | head -1)
+  fi
+  [[ -n "$ip" ]] || ip=$(getent ahostsv4 "$1" | awk 'NR==1{print $1}' || true)
+  echo "$ip"
+}
+
 validar_apelido() {
   [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] || { echo "Apelido inválido: use 2 a 24 letras minúsculas, números ou hífen."; exit 1; }
   case "$1" in codigo|venv|adm|adm-dados) echo "Esse apelido é reservado."; exit 1 ;; esac
@@ -195,7 +205,7 @@ criar)
   validar_texto "$NOME"; validar_texto "$CONTATO"
   [[ -n "$CONTATO" || ! -f $BASE/contato-padrao ]] || CONTATO=$(cat $BASE/contato-padrao)
   IP_VPS=$(curl -s4 https://api.ipify.org || true)
-  IP_DNS=$(getent ahostsv4 "$DOM" | awk 'NR==1{print $1}' || true)
+  IP_DNS=$(ip_do_dominio "$DOM")
   if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
     echo "O domínio $DOM aponta para '${IP_DNS:-nada}', mas a VPS é $IP_VPS. Crie o registro DNS tipo A e rode de novo."; exit 1
   fi
@@ -391,7 +401,7 @@ adm-instalar)
   DOM=${2:-}
   [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh adm-instalar adm.seudominio.com.br"; exit 1; }
   IP_VPS=$(curl -s4 https://api.ipify.org || true)
-  IP_DNS=$(getent ahostsv4 "$DOM" | awk 'NR==1{print $1}' || true)
+  IP_DNS=$(ip_do_dominio "$DOM")
   if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
     echo "O domínio $DOM aponta para '${IP_DNS:-nada}', mas a VPS é $IP_VPS. Crie o registro DNS tipo A e rode de novo."; exit 1
   fi
