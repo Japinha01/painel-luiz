@@ -177,8 +177,10 @@ html{color-scheme:light}
 body{margin:0;font-size:15px}
 [hidden]{display:none!important}
 img{max-width:100%}
-#login,#senhaBox{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
-#login form,#senhaBox form{width:min(380px,100%)}
+#login,#senhaBox,#opiniaoBox,#fimBox{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
+#login form,#senhaBox form,#opiniaoBox form,#fimBox .card{width:min(380px,100%)}
+#opiniaoBox textarea,#opiniaoBox select{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit}
+#opiniaoBox{z-index:40}
 #senhaBox input{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit}
 .who{font-size:.85rem;color:var(--muted)}
 button.who{border:0;background:none;cursor:pointer;padding:4px 2px;text-decoration:underline dotted;text-underline-offset:3px}
@@ -327,6 +329,28 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   </form>
 </div>
 
+<div id="opiniaoBox" hidden>
+  <form class="card" id="opiniaoForm">
+    <span class="eyebrow">Sua opinião</span>
+    <h1 style="font-size:1.4rem">O que achou do painel?</h1>
+    <p class="explain">Vale tudo: o que ajudou, o que faltou, o que confundiu, o que você pagaria para ter. Só quem cuida do painel lê.</p>
+    <label class="field"><span class="eyebrow">De 0 a 10, quanto recomendaria para outro canal?</span>
+      <select id="opNota"><option value="">Escolha</option><option>10</option><option>9</option><option>8</option><option>7</option><option>6</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option><option>0</option></select></label>
+    <label class="field"><span class="eyebrow">Comentário</span><textarea id="opTexto" rows="5" maxlength="4000" placeholder="Ex.: queria ver X; achei difícil Y; o melhor foi Z"></textarea></label>
+    <div class="row" style="gap:8px;justify-content:flex-start"><button class="btn primary" type="submit" id="opBtn">Enviar</button><button class="btn" type="button" id="opFechar">Cancelar</button></div>
+    <p class="explain" id="opMsg"></p>
+  </form>
+</div>
+
+<div id="fimBox" hidden>
+  <div class="card">
+    <span class="eyebrow">Teste grátis</span>
+    <h1 style="font-size:1.4rem">Seu período de teste terminou</h1>
+    <p class="explain" id="fimTexto">Obrigado por testar! Para continuar usando o painel e o conector do Claude, fale com quem te passou o acesso. Seus dados ficam guardados.</p>
+    <div class="row" style="gap:8px;justify-content:flex-start"><button class="btn primary" type="button" id="fimOpiniao">Dar opinião</button><button class="btn" type="button" id="fimSair">Sair</button></div>
+  </div>
+</div>
+
 <div class="wrap">
   <header class="top">
     <div class="title-block">
@@ -346,10 +370,12 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
       </select>
       <button class="btn" id="refresh">Atualizar</button>
       <button class="who" id="who" type="button" title="Minha senha"></button>
+      <button class="btn" id="opiniaoBtn" type="button">Dar opinião</button>
       <button class="btn" id="sair">Sair</button>
     </div>
   </header>
 
+  <div id="testeBox" class="banner" hidden></div>
   <div id="conectarBox" class="banner" hidden>
     <div><strong>Conecte o canal do YouTube.</strong> O painel ainda não está ligado a nenhum canal. Entre com a conta Google dona do canal e autorize; dá para tirar o acesso quando quiser em myaccount.google.com/permissions.</div>
     <div style="margin-top:10px"><a class="btn primary" href="/api/google/conectar" id="conectarBtn">Conectar canal do YouTube</a></div>

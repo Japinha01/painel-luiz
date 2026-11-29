@@ -116,6 +116,8 @@ Cada cliente ganha a própria cópia do site + conector do Claude, num domínio 
 | Ver clientes | `sudo bash clientes.sh listar` |
 | Pausar (não pagou) / voltar | `sudo bash clientes.sh pausar silva` / `sudo bash clientes.sh reativar silva` |
 | Senha comum nova | `sudo bash clientes.sh senha silva` |
+| Teste grátis | `criar` já dá 30 dias. Mais prazo: `sudo bash clientes.sh teste silva 15`. Pagou: `sudo bash clientes.sh liberar silva`. Ao fim do teste, o site e o conector mostram "teste terminou" e os dados ficam guardados |
+| Ler as opiniões (botão "Dar opinião" no site) | `sudo bash clientes.sh opinioes` (ou `opinioes silva`) |
 | E-mail de contato nas páginas de privacidade/termos | acrescente `PAINEL_CONTATO=voce@exemplo.com` em `/opt/central/silva/.env` e rode `sudo systemctl restart central-painel@silva` |
 | Atualizar o código | o `atualizar-painel` de sempre já atualiza todos os clientes |
 | Erros | `journalctl -u central-painel@silva -n 50` (MCP: `central-mcp@silva`) |

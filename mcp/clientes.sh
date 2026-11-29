@@ -9,6 +9,9 @@
 #   bash clientes.sh reativar <apelido>                               liga de novo
 #   bash clientes.sh senha   <apelido>                                gera uma senha comum nova
 #   bash clientes.sh atualizar                                        copia o código novo para todos (o instalar.sh já chama)
+#   bash clientes.sh teste   <apelido> <dias>                         teste grátis por mais N dias a partir de hoje (criar já dá 30)
+#   bash clientes.sh liberar <apelido>                                cliente pagou: tira o limite do teste
+#   bash clientes.sh opinioes [apelido]                               mostra as opiniões deixadas no site
 #
 # <apelido>: letras minúsculas, números e hífen (ex.: contabil-silva). <dominio>: ex.: silva.seudominio.com.br
 # Antes do primeiro cliente: crie no Google Cloud um "ID do cliente OAuth" do tipo **Aplicativo da Web**
@@ -177,6 +180,7 @@ PAINEL_SENHA=$SENHA
 PAINEL_CHAVE=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 PAINEL_PORTA=$P2
 PAINEL_DADOS=$BASE/$AP/dados
+PAINEL_TESTE_ATE=$(TZ=America/Sao_Paulo date -d "+$(( ${DIAS_TESTE:-30} - 1 )) days" +%F)
 EOF
   umask 022
   chown -R "cl-$AP:cl-$AP" "$BASE/$AP"; chmod 700 "$BASE/$AP"; chmod 600 "$BASE/$AP/.env"
@@ -188,7 +192,7 @@ EOF
   echo
   echo "================================================================"
   echo " Cliente '$AP' criado."
-  echo " Site:            https://$DOM/"
+  echo " Site:            https://$DOM/   (teste grátis até $(grep '^PAINEL_TESTE_ATE=' "$BASE/$AP/.env" | cut -d= -f2-))"
   echo " Senha comum:     $SENHA   (mande para o cliente; cada pessoa pode criar a sua depois)"
   echo " Conector Claude: https://$DOM/$SEG/mcp   (trate como senha)"
   echo
@@ -199,14 +203,15 @@ EOF
   echo "================================================================"
   ;;
 listar)
-  printf '%-20s %-9s %-40s %s\n' APELIDO SITUAÇÃO SITE CANAL
+  printf '%-20s %-9s %-40s %-12s %s\n' APELIDO SITUAÇÃO SITE "TESTE ATÉ" CANAL
   for d in $BASE/*/; do
     [[ -f $d/.env ]] || continue
     ap=$(basename "$d")
     dom=$(grep '^MCP_HOST_PUBLICO=' "$d/.env" | cut -d= -f2-)
     st=$(systemctl is-active "central-painel@$ap" 2>/dev/null || true)
     canal=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("canal",""))' "$d/dados/conta_google.json" 2>/dev/null || echo "(não conectado)")
-    printf '%-20s %-9s %-40s %s\n' "$ap" "$st" "https://$dom/" "$canal"
+    teste=$(grep '^PAINEL_TESTE_ATE=' "$d/.env" | cut -d= -f2-); teste=${teste:-pagante}
+    printf '%-20s %-9s %-40s %-12s %s\n' "$ap" "$st" "https://$dom/" "$teste" "$canal"
   done
   ;;
 pausar)
@@ -225,6 +230,37 @@ senha)
   systemctl restart "central-painel@$2"
   echo "Senha comum nova de '$2': $S"
   ;;
+teste)
+  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
+  [[ "${3:-}" =~ ^[0-9]{1,3}$ ]] || { echo "Uso: bash clientes.sh teste <apelido> <dias>"; exit 1; }
+  ATE=$(TZ=America/Sao_Paulo date -d "+$(( $3 - 1 )) days" +%F)
+  if grep -q '^PAINEL_TESTE_ATE=' "$BASE/$2/.env"; then sed -i "s/^PAINEL_TESTE_ATE=.*/PAINEL_TESTE_ATE=$ATE/" "$BASE/$2/.env"
+  else echo "PAINEL_TESTE_ATE=$ATE" >> "$BASE/$2/.env"; fi
+  systemctl restart "central-mcp@$2" "central-painel@$2"
+  echo "Teste de '$2' vai até $ATE (inclusive)."
+  ;;
+liberar)
+  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
+  sed -i '/^PAINEL_TESTE_ATE=/d' "$BASE/$2/.env"
+  systemctl restart "central-mcp@$2" "central-painel@$2"
+  echo "Cliente '$2' liberado (sem prazo de teste)."
+  ;;
+opinioes)
+  for d in $BASE/*/; do
+    ap=$(basename "$d")
+    [[ -z "${2:-}" || "$2" == "$ap" ]] || continue
+    [[ -f $d/dados/opinioes.json ]] || continue
+    echo "===== $ap"
+    python3 - "$d/dados/opinioes.json" <<'PY'
+import json, sys
+for o in json.load(open(sys.argv[1])):
+    nota = "-" if o.get("nota") is None else o["nota"]
+    print(f"{o.get('em','')[:16].replace('T',' ')}  {o.get('autor','?')}  nota {nota}  (aba {o.get('aba') or '-'})")
+    if o.get("texto"):
+        print("   " + o["texto"].replace("\n", "\n   "))
+PY
+  done
+  ;;
 atualizar)
   [[ -d $BASE ]] || exit 0
   garantir_venv
@@ -241,6 +277,6 @@ atualizar)
   done
   ;;
 *)
-  sed -n 2,16p "$0"; exit 1
+  sed -n 2,19p "$0"; exit 1
   ;;
 esac

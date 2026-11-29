@@ -50,6 +50,27 @@ def token_escrita() -> str | None:
     return os.environ.get("YT_ESCRITA_REFRESH_TOKEN")
 
 
+def teste_info() -> dict | None:
+    """Período de teste grátis do cliente (PAINEL_TESTE_ATE=AAAA-MM-DD, último dia incluso, horário de Brasília).
+    None quando não há teste (cliente pagante ou painel do Ultra)."""
+    import datetime as _dt
+    v = os.environ.get("PAINEL_TESTE_ATE", "").strip()
+    if not v:
+        return None
+    try:
+        ate = _dt.date.fromisoformat(v)
+    except ValueError:
+        return None
+    hoje = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=-3))).date()
+    return {"ate": ate.isoformat(), "dias": (ate - hoje).days + 1, "acabou": hoje > ate}
+
+
+def conferir_teste():
+    t = teste_info()
+    if t and t["acabou"]:
+        raise ToolError("O período de teste grátis deste painel terminou. Fale com quem te passou o acesso para continuar.")
+
+
 DATA_API = "https://www.googleapis.com/youtube/v3"
 ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2/reports"
 

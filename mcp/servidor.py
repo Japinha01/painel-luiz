@@ -19,7 +19,7 @@ import urllib.request
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from comum import ToolError, YouTube, segundos_iso, token_escrita, token_leitura
+from comum import ToolError, YouTube, conferir_teste, segundos_iso, token_escrita, token_leitura
 
 mcp = MCPServer(
     name="youtube-metricas",
@@ -41,6 +41,7 @@ _yt_coment_tok: str | None = None
 
 def yt() -> YouTube:
     global _yt, _yt_tok
+    conferir_teste()
     tok = token_leitura()
     if _yt is None or tok != _yt_tok:  # reconectou pelo site: troca o token sem reiniciar
         _yt, _yt_tok = YouTube(refresh_token=tok), tok
@@ -56,6 +57,7 @@ def yt_escrita() -> YouTube:
 
 
 def yt_comentarios() -> YouTube:
+    conferir_teste()
     """A API de comentários exige a permissão youtube.force-ssl, até para ler: usa o token de escrita."""
     global _yt_coment, _yt_coment_tok
     tok = token_escrita()

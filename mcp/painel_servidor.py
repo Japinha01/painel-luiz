@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import servidor as ferr  # funções do MCP (canal_resumo, metricas_diarias, ...)
+from comum import teste_info
 from comum import CONTA, ESCOPOS_SITE, ToolError, YouTube, conta_google, ler_cliente, post_form, token_escrita, token_leitura
 
 AQUI = Path(__file__).resolve().parent
@@ -663,13 +664,18 @@ class Painel(BaseHTTPRequestHandler):
                 return self.login()
             if caminho == "/api/publico" and metodo == "GET":  # tela de entrada: nome do painel e do canal
                 return self.responder(200, {"painel": NOME_PAINEL, "canal": conta_google().get("canal") or os.environ.get("PAINEL_CANAL", ""),
-                                            "contato": os.environ.get("PAINEL_CONTATO", "")})
+                                            "contato": os.environ.get("PAINEL_CONTATO", ""), "teste": teste_info()})
             nome = self.usuario()
             if not nome:
                 raise ErroHTTP(401, "Entre com a senha do painel.")
             nome = self.nome = nome_canonico(nome)
             partes = caminho.strip("/").split("/")[1:]
             alvo = partes[0] if partes else ""
+            t = teste_info()
+            if t and t["acabou"] and alvo not in ("eu", "sair", "opiniao", "senha"):
+                raise ErroHTTP(402, "O período de teste grátis terminou. Fale com quem te passou o acesso para continuar.")
+            if alvo == "opiniao" and metodo == "POST":
+                return self.opiniao(nome)
             if alvo == "eu":
                 return self.responder(200, self.sobre_mim(nome))
             if alvo == "senha" and metodo == "POST":
@@ -740,7 +746,24 @@ class Painel(BaseHTTPRequestHandler):
 
     def sobre_mim(self, nome):
         return {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado(),
-                "senha_propria": bool(senha_pessoal(nome)), "google": info_google(), "painel": NOME_PAINEL}
+                "senha_propria": bool(senha_pessoal(nome)), "google": info_google(), "painel": NOME_PAINEL,
+                "teste": teste_info(), "contato": os.environ.get("PAINEL_CONTATO", "")}
+
+    def opiniao(self, nome):
+        d = self.corpo_json()
+        texto = txt(d.get("texto"), 4000).strip()
+        nota = None if d.get("nota") in (None, "") else int(num(d.get("nota"), 0, 10))
+        if not texto and nota is None:
+            raise ErroHTTP(400, "Escreva sua opinião ou dê uma nota.")
+        item = {"id": novo_id(), "autor": nome, "em": agora_iso(), "nota": nota, "texto": texto,
+                "aba": txt(d.get("aba"), 30)}
+
+        def f(l):
+            l.append(item)
+            del l[:-1000]
+        alterar("opinioes.json", [], f)
+        registrar(nome, "deixou uma opinião", texto[:80], self.ip())
+        return self.responder(200, {"ok": True})
 
     def redirecionar(self, para):
         self.send_response(302)

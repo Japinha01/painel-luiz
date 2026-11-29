@@ -1775,6 +1775,37 @@ function aplicarMarca(painel, canal){
   if (painel){ document.querySelectorAll(".nomePainel").forEach(h => { h.textContent = painel; }); document.title = painel; }
   if (canal) $("lgCanal").textContent = canal;
 }
+function renderTeste(){
+  const t = euInfo && euInfo.teste, box = $("testeBox");
+  $("opiniaoBtn").hidden = !t;
+  if (!t){ box.hidden = true; $("fimBox").hidden = true; return; }
+  if (t.acabou){
+    $("fimBox").hidden = false;
+    if (euInfo.contato) $("fimTexto").textContent = "Obrigado por testar! Para continuar usando o painel e o conector do Claude, fale com " + euInfo.contato + ". Seus dados ficam guardados.";
+    return;
+  }
+  $("fimBox").hidden = true;
+  const ate = new Date(t.ate + "T12:00:00").toLocaleDateString("pt-BR", {day:"2-digit", month:"2-digit"});
+  box.hidden = false;
+  box.textContent = "";
+  box.append(el("strong", "", "Teste grátis: " + (t.dias <= 1 ? "último dia" : "faltam " + t.dias + " dias") + " (até " + ate + "). "),
+    document.createTextNode("Conte o que está achando: "));
+  const b = el("button", "btn sm", "Dar opinião"); b.type = "button"; b.onclick = abrirOpiniao; box.appendChild(b);
+}
+function abrirOpiniao(){ $("opNota").value = ""; $("opTexto").value = ""; $("opMsg").textContent = ""; $("opiniaoBox").hidden = false; setTimeout(() => $("opNota").focus(), 50); }
+$("opiniaoBtn").onclick = abrirOpiniao;
+$("fimOpiniao").onclick = abrirOpiniao;
+$("opFechar").onclick = () => { $("opiniaoBox").hidden = true; };
+$("fimSair").onclick = () => $("sair").click();
+$("opiniaoForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("opBtn").disabled = true; $("opMsg").textContent = "";
+  try{
+    await api("/api/opiniao", {method:"POST", json:{nota: $("opNota").value === "" ? null : Number($("opNota").value), texto: $("opTexto").value.trim(), aba: S.tab}});
+    $("opiniaoBox").hidden = true; toast("Obrigado! Sua opinião foi enviada.");
+  }catch(err){ $("opMsg").textContent = errCopy(err); }
+  finally{ $("opBtn").disabled = false; }
+});
 function renderGoogle(){
   const g = euInfo && euInfo.google; if (!g) return;
   $("conectarBox").hidden = !!g.conectado || !g.pode_conectar;
@@ -1828,7 +1859,8 @@ function marcarWho(){
   $("who").title = euInfo.senha_propria ? "Trocar minha senha" : "Criar uma senha só sua";
 }
 function start(me){
-  euInfo = me; marcarWho(); renderGoogle(); aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
+  euInfo = me; marcarWho(); renderGoogle(); renderTeste();
+  if (me.teste && me.teste.acabou) return;  // teste terminou: não busca dados aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
   if (started){ loadAll(false); return; }
   started = true;
   loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false); loadGerenciar(); loadAtividade();
