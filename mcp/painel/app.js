@@ -113,7 +113,7 @@ function loadAll(fresh){
 // ---------- abas ----------
 const SECOES = [
   {id:"numeros", label:"Números", abas:[["geral","Visão geral"],["videos","Vídeos",1],["audiencia","Audiência",1],["retencao","Retenção",1]]},
-  {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["agendar","Agendados"]]},
+  {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["agendar","Agendados"],["upload","Enviar vídeo"]]},
   {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"]]},
   {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
 ];
@@ -878,6 +878,7 @@ function renderRecados(force){
 }
 
 // ---------- AGENDAR UPLOAD ----------
+let agPendenteAntes = false;
 let agItems = [], agConf = null, prog = null, progErr = null;
 async function loadProgramados(fresh){
   try{ const j = await api("/api/dados/videos_agendados" + (fresh ? "?fresco=1" : "")); prog = j.dados || []; progErr = null; }
@@ -908,8 +909,11 @@ function renderProgramados(box, max){
 const AG_STATUS = {recebendo:["recebendo","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"]};
 async function loadAgenda(){
   try{ const j = await api("/api/agendamentos"); agItems = j.itens || []; agConf = !!j.configurado; }catch(e){ agConf = false; }
-  if (S.tab === "agendar") renderAgenda();
-  if (agItems.some(x => x.status === "recebendo" || x.status === "enviando")) setTimeout(loadAgenda, 5000);
+  if (S.tab === "agendar" || S.tab === "upload") renderAgenda();
+  const pendente = agItems.some(x => x.status === "recebendo" || x.status === "enviando");
+  if (pendente) setTimeout(loadAgenda, 5000);
+  else if (agPendenteAntes) loadProgramados(true);  // um envio terminou: atualiza a lista de programados
+  agPendenteAntes = pendente;
 }
 function renderAgenda(){
   renderProgramadosDetalhe($("progList"));
@@ -1238,7 +1242,7 @@ function render(){
   if (S.tab === "recs") renderRecs();
   if (S.tab === "antes") renderHistory();
   if (S.tab === "recados"){ rcUnread = false; rcSeen = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : rcSeen; renderRecados(); }
-  if (S.tab === "agendar") renderAgenda();
+  if (S.tab === "agendar" || S.tab === "upload") renderAgenda();
   if (S.tab === "comentarios" && !document.querySelector(".cm-detail textarea:focus")) renderComentarios();
 }
 
