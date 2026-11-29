@@ -106,7 +106,7 @@ Cada cliente ganha a própria cópia do site + conector do Claude, num domínio 
 **Uma vez só (Google Cloud):** em APIs e serviços > Credenciais > Criar credenciais > ID do cliente OAuth > tipo **Aplicativo da Web**. Na tela de consentimento OAuth, preencha a página inicial e os links `https://<dominio>/privacidade.html` e `https://<dominio>/termos.html`. Enquanto o app não for verificado pelo Google, ele aceita até 100 contas e mostra o aviso "app não verificado" (o cliente clica em Avançado > Continuar).
 
 **Para cada cliente novo:**
-1. No DNS, crie um registro A, por exemplo `silva` apontando para o IP da VPS.
+1. No DNS: crie **uma vez** um registro A curinga `*` apontando para o IP da VPS (no Cloudflare, com a nuvem cinza, "somente DNS"). Assim todo subdomínio novo já funciona, sem mexer no DNS por cliente.
 2. Na VPS: `cd /root/painel-luiz/mcp && sudo bash clientes.sh criar silva silva.seudominio.com.br "Painel Silva"`. Na primeira vez, ele pede o ID e a chave do cliente "Aplicativo da Web".
 3. No Google Cloud, adicione a URI de redirecionamento que o comando mostrou (`https://silva.seudominio.com.br/api/google/volta`).
 4. Mande ao cliente o endereço do site, a senha comum e a URL do conector. Ele entra e clica em **Conectar canal do YouTube**.

@@ -90,7 +90,7 @@ a{color:var(--accent)}
 
   <section class="card">
     <h2>Novo cliente</h2>
-    <p class="muted" style="margin:4px 0 12px">Antes, crie no DNS um registro tipo A com o subdomínio apontando para o IP da VPS. Criar leva cerca de 1 minuto (inclui o HTTPS). O cliente ganha 30 dias de teste grátis, ou acesso sem prazo se marcar cortesia.</p>
+    <p class="muted" style="margin:4px 0 12px">Com o registro curinga (*) no DNS, qualquer subdomínio já cai na VPS. Sem ele, crie antes um registro tipo A para o subdomínio. Criar leva cerca de 1 minuto (inclui o HTTPS). O cliente ganha 30 dias de teste grátis, ou acesso sem prazo se marcar cortesia.</p>
     <form id="novoForm" class="row">
       <label class="f"><span class="eyebrow">Apelido</span><input id="nApelido" placeholder="silva" pattern="[a-z0-9][a-z0-9-]{1,23}" required></label>
       <label class="f"><span class="eyebrow">Endereço do site</span><input id="nDominio" placeholder="silva.japax01.com.br" required></label>
