@@ -93,6 +93,8 @@ nav.subtabs button[aria-selected="true"]{background:var(--accent-soft);border-co
 .hbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;font-size:.9rem}
 .hbar .track{grid-column:1/-1;height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-bottom:6px}
 .hbar .fill{height:100%;background:var(--accent);border-radius:4px}
+.hbar > span:not(.num){min-width:0;overflow-wrap:anywhere}
+@media (max-width:599px){.hbar{grid-template-columns:minmax(0,1fr);gap:2px}.hbar > span:not(.num){font-weight:600}.hbar .num{font-size:.82rem;color:var(--muted)}}
 
 .list{display:flex;flex-direction:column;gap:10px;margin:0;padding:0;list-style:none}
 .vrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
