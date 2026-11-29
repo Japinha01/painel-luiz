@@ -363,6 +363,24 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
       <div class="card"><h2>De onde vêm as views</h2><div id="sources"></div></div>
       <div class="card"><h2>Shorts x vídeos longos</h2><div id="types"></div></div>
     </div>
+    <div class="grid two">
+      <div class="card"><h2>Quem assiste</h2>
+        <h3>Gênero</h3><div id="demoGenero"></div>
+        <h3>Idade</h3><div id="demoIdade"></div>
+        <p class="explain">Conta só quem assiste com login no Google. O YouTube esconde idade e gênero enquanto o público do período é pequeno; aparece aqui sozinho quando liberar.</p></div>
+      <div class="card"><h2>Onde estão</h2>
+        <h3>Países</h3><div id="paises"></div>
+        <h3>Cidades</h3><div id="cidades"></div>
+        <p class="explain">A API do YouTube não separa por estado no Brasil (só nos EUA), por isso não há mapa por estado. Cidades só aparecem quando há views suficientes em cada uma.</p></div>
+    </div>
+    <div class="grid two">
+      <div class="card"><h2>Aparelhos</h2><div id="aparelhos"></div><h3>Sistema</h3><div id="sistemas"></div></div>
+      <div class="card"><h2>Onde assistem</h2><div id="ondeAssiste"></div>
+        <h3>Sites externos</h3><div id="sitesExt"></div></div>
+    </div>
+    <div class="card"><div class="row"><h2>O que pesquisaram para achar o canal</h2><span class="explain">Termos digitados na busca do YouTube que trouxeram views</span></div>
+      <div id="termosBusca"></div>
+      <p class="explain">Boa fonte de ideias: um termo que já traz gente é tema para o próximo vídeo e palavra para o título.</p></div>
     <div class="card"><div class="row"><h2>Melhor dia para postar</h2><span class="explain">Mediana de views nos 7 dias após publicar</span></div><div class="chart" id="chartDays"></div></div>
   </section>
 

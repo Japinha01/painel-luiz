@@ -94,6 +94,7 @@ FERRAMENTAS = {
     "curva_retencao": (ferr.curva_retencao, {"video_id": _video, "inicio": _data, "fim": _data}),
     "fontes_de_trafego": (ferr.fontes_de_trafego, {"inicio": _data, "fim": _data, "video_id": _video}),
     "shorts_vs_longos": (ferr.shorts_vs_longos, {"inicio": _data, "fim": _data}),
+    "perfil_do_publico": (ferr.perfil_do_publico, {"inicio": _data, "fim": _data, "video_id": _video}),
     "comparar_periodos": (ferr.comparar_periodos, {"dias": _int(1, 365)}),
     "melhor_dia_para_postar": (ferr.melhor_dia_para_postar, {"limite": _int(1, 200)}),
     "videos_agendados": (ferr.videos_agendados, {"limite": _int(1, 200)}),

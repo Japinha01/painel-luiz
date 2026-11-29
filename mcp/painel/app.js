@@ -9,6 +9,11 @@ const safeId = (id) => /^[A-Za-z0-9_-]{6,20}$/.test(String(id||"")) ? String(id)
 const store = { get(k,d){ try{ const v = localStorage.getItem(k); return v==null?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} } };
 
 const SOURCE_NAMES = {SHORTS:"Feed de Shorts",YT_SEARCH:"Busca do YouTube",YT_CHANNEL:"Página do canal",SUBSCRIBER:"Inscritos (início e feed)",YT_OTHER_PAGE:"Outras páginas do YouTube",NO_LINK_OTHER:"Direto ou desconhecido",NOTIFICATION:"Notificações",RELATED_VIDEO:"Vídeos sugeridos",PLAYLIST:"Playlists",EXT_URL:"Sites e apps externos",END_SCREEN:"Tela final",HASHTAGS:"Hashtags",ADVERTISING:"Anúncios",ANNOTATION:"Cards",CAMPAIGN_CARD:"Campanhas",SOUND_PAGE:"Página de áudio",LIVE_REDIRECT:"Redirecionamento de live",VIDEO_REMIXES:"Remixes",PRODUCT_PAGE:"Página de produto",SHORTS_CONTENT_LINKS:"Links em Shorts"};
+const GENDER_NAMES = {female:"Mulheres",male:"Homens",user_specified:"Outro"};
+const AGE_NAMES = {"age13-17":"13 a 17","age18-24":"18 a 24","age25-34":"25 a 34","age35-44":"35 a 44","age45-54":"45 a 54","age55-64":"55 a 64","age65-":"65 ou mais"};
+const DEVICE_NAMES = {MOBILE:"Celular",DESKTOP:"Computador",TV:"TV",TABLET:"Tablet",GAME_CONSOLE:"Videogame",UNKNOWN_PLATFORM:"Outros"};
+const OS_NAMES = {ANDROID:"Android",IOS:"iPhone / iPad",WINDOWS:"Windows",MACINTOSH:"Mac",LINUX:"Linux",SMART_TV:"Smart TV",WEBOS:"LG (webOS)",TIZEN:"Samsung (Tizen)",ROKUOS:"Roku",PLAYSTATION:"PlayStation",XBOX:"Xbox",NINTENDO_SWITCH:"Nintendo Switch",AMAZON_FIREOS:"Fire TV",CHROMECAST:"Chromecast",OTHER:"Outros"};
+const PLAYBACK_NAMES = {SHORTS_FEED:"Feed de Shorts",WATCH:"Página do vídeo",BROWSE:"Início e inscrições",CHANNEL:"Página do canal",SEARCH:"Resultados da busca",EMBEDDED:"Incorporado em outro site",EXTERNAL_APP:"Outro app",MOBILE:"App (antigo)",YT_OTHER:"Outras páginas do YouTube"};
 const TYPE_NAMES = {shorts:"Shorts",videoOnDemand:"Vídeos longos",liveStream:"Lives",creatorContentTypeUnspecified:"Outros",story:"Stories"};
 const DAYS = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
 
@@ -20,7 +25,7 @@ const S = {
   ans: "simples",
   data: {}, // key -> {status, rows, err, at}
 };
-const KEYS = ["canal","videos","diarias","porVideo","melhores","tipos","fontes","dia","comp"];
+const KEYS = ["canal","videos","diarias","porVideo","melhores","tipos","fontes","dia","comp","publico"];
 KEYS.forEach(k => S.data[k] = {status:"loading", rows:null, err:null, at:null});
 
 function dateStr(d){ return d.toISOString().slice(0,10); }
@@ -86,6 +91,7 @@ function inputs(){
     fontes:["fontes_de_trafego", r],
     dia:["melhor_dia_para_postar", {limite:60}],
     comp:["comparar_periodos", {dias:S.days}],
+    publico:["perfil_do_publico", r],
   };
 }
 let loadGen = 0;
@@ -437,10 +443,34 @@ function renderAudiencia(){
   hbars($("sources"), f, it => fmt.format(it.v) + " · " + fmt1.format(it.v/totF*100) + "%");
   const t = asArr(S.data.tipos.rows).map(r => ({label: TYPE_NAMES[r.creatorContentType] || r.creatorContentType, v: n(r.views), pct: n(r.averageViewPercentage), m: n(r.estimatedMinutesWatched), s: n(r.subscribersGained)})).filter(x => x.v > 0 || x.s > 0);
   hbars($("types"), t, it => fmt.format(it.v) + " views · " + fmt1.format(it.pct) + "% assistido · " + fmt.format(it.m) + " min");
+  renderPublico();
   const d = asArr(S.data.dia.rows);
   const order = ["segunda","terça","quarta","quinta","sexta","sábado","domingo"];
   const ds = order.map(o => d.find(x => x.dia === o) || {dia:o, videos:0, mediana_views_7d:0});
   barChart($("chartDays"), ds.map(x => x.dia), [{name:"mediana de views", values: ds.map(x => n(x.mediana_views_7d))}], {h:180, xfmt: s => s.slice(0,3), tipLabel: (s) => { const x = ds.find(y => y.dia === s); return s + " (" + (x ? x.videos : 0) + " vídeos)"; }, label:"Melhor dia"});
+}
+
+function renderPublico(){
+  const P = S.data.publico.rows && !Array.isArray(S.data.publico.rows) ? S.data.publico.rows : {};
+  const pct = it => fmt1.format(it.v) + "%";
+  const viewsPct = (lista) => { const tot = lista.reduce((a,x) => a+x.v, 0) || 1; return it => fmt.format(it.v) + " · " + fmt1.format(it.v/tot*100) + "%"; };
+  const mapa = (rows, campo, nomes, valor) => asArr(rows).map(r => ({label: (nomes && nomes[r[campo]]) || r[campo], v: n(r[valor || "views"])})).filter(x => x.v > 0).sort((a,b) => b.v-a.v);
+  const vazio = (id, msg) => { $(id).className = ""; $(id).innerHTML = '<div class="empty"></div>'; $(id).firstChild.textContent = msg; };
+  const lista = (id, items, f, msg) => items.length ? hbars($(id), items, f) : vazio(id, msg);
+  const oculto = "O YouTube ainda não liberou para este período.";
+  lista("demoGenero", mapa(P.genero, "gender", GENDER_NAMES, "viewerPercentage"), pct, oculto);
+  const idade = asArr(P.idade).map(r => ({label: AGE_NAMES[r.ageGroup] || r.ageGroup, v: n(r.viewerPercentage)})).filter(x => x.v > 0);
+  lista("demoIdade", idade, pct, oculto);
+  const regiao = new Intl.DisplayNames(["pt-BR"], {type:"region"});
+  const paises = asArr(P.paises).map(r => { let nome = r.country; try { nome = regiao.of(r.country) || r.country; } catch(e){} return {label:nome, v:n(r.views)}; }).filter(x => x.v > 0);
+  lista("paises", paises, viewsPct(paises), "Sem dados no período.");
+  const cid = mapa(P.cidades, "city"); lista("cidades", cid, viewsPct(cid), "Poucas views por cidade para o YouTube mostrar.");
+  const ap = mapa(P.dispositivos, "deviceType", DEVICE_NAMES); lista("aparelhos", ap, viewsPct(ap), "Sem dados no período.");
+  const so = mapa(P.sistemas, "operatingSystem", OS_NAMES).slice(0, 6); lista("sistemas", so, viewsPct(so), "Sem dados no período.");
+  const ond = mapa(P.onde_assistiu, "insightPlaybackLocationType", PLAYBACK_NAMES); lista("ondeAssiste", ond, viewsPct(ond), "Sem dados no período.");
+  const ext = mapa(P.sites_externos, "insightTrafficSourceDetail"); lista("sitesExt", ext, it => fmt.format(it.v) + " views", "Nenhuma view vinda de fora do YouTube.");
+  const tb = mapa(P.termos_busca, "insightTrafficSourceDetail"); lista("termosBusca", tb, it => fmt.format(it.v) + (it.v === 1 ? " view" : " views"), "Ninguém chegou pela busca no período.");
+  if (S.data.publico.status === "loading" && !S.data.publico.rows) ["demoGenero","demoIdade","paises","cidades","aparelhos","sistemas","ondeAssiste","sitesExt","termosBusca"].forEach(id => vazio(id, "Carregando…"));
 }
 
 // ---------- retenção ----------
@@ -624,6 +654,7 @@ function snapshot(){
     fontes_de_trafego: asArr(S.data.fontes.rows),
     shorts_vs_longos: asArr(S.data.tipos.rows),
     melhor_dia: asArr(S.data.dia.rows),
+    publico: S.data.publico.rows || null,
     por_dia: asArr(S.data.diarias.rows).map(d => ({dia:d.day, views:d.views, minutos:d.estimatedMinutesWatched, ganhos:d.subscribersGained, perdidos:d.subscribersLost})),
   });
 }

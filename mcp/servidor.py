@@ -202,6 +202,38 @@ def fontes_de_trafego(inicio: str | None = None, fim: str | None = None, video_i
                           filtros=f"video=={video_id}" if video_id else None, ordenar="-views")
 
 
+@mcp.tool(description="Perfil do público no período: idade e gênero (% dos espectadores com login), países, cidades, aparelhos, "
+                      "sistemas, onde o vídeo foi assistido (feed de Shorts, página do vídeo...), termos buscados no YouTube que "
+                      "levaram ao canal e sites externos. Com video_id, só daquele vídeo. Idade, gênero e cidades só aparecem "
+                      "quando o YouTube tem público suficiente; estados do Brasil não existem na API. Padrão: últimos 28 dias.")
+def perfil_do_publico(inicio: str | None = None, fim: str | None = None, video_id: str | None = None) -> dict:
+    i, f = _periodo(inicio, fim)
+    filtro = f"video=={video_id}" if video_id else None
+
+    def rel(met, dim, filtros=filtro, ordenar=None, limite=None):
+        try:
+            return yt().relatorio(i, f, met, dimensoes=dim, filtros=filtros, ordenar=ordenar, limite=limite)
+        except ToolError:
+            return None  # um pedaço que o YouTube não entrega não derruba o resto
+
+    def com(extra):
+        return f"{filtro};{extra}" if filtro else extra
+
+    return {
+        "periodo": {"de": i, "ate": f},
+        "idade_genero": rel("viewerPercentage", "ageGroup,gender", ordenar="gender,ageGroup"),
+        "genero": rel("viewerPercentage", "gender"),
+        "idade": rel("viewerPercentage", "ageGroup", ordenar="ageGroup"),
+        "paises": rel("views,estimatedMinutesWatched,averageViewPercentage", "country", ordenar="-views", limite=25),
+        "cidades": rel("views,estimatedMinutesWatched", "city", ordenar="-views", limite=25),
+        "dispositivos": rel("views,estimatedMinutesWatched", "deviceType", ordenar="-views"),
+        "sistemas": rel("views", "operatingSystem", ordenar="-views", limite=10),
+        "onde_assistiu": rel("views,estimatedMinutesWatched", "insightPlaybackLocationType", ordenar="-views"),
+        "termos_busca": rel("views", "insightTrafficSourceDetail", filtros=com("insightTrafficSourceType==YT_SEARCH"), ordenar="-views", limite=25),
+        "sites_externos": rel("views", "insightTrafficSourceDetail", filtros=com("insightTrafficSourceType==EXT_URL"), ordenar="-views", limite=15),
+    }
+
+
 @mcp.tool(description="Compara Shorts, vídeos longos e lives no período: views, minutos, % assistida e inscritos ganhos. Padrão: últimos 28 dias.")
 def shorts_vs_longos(inicio: str | None = None, fim: str | None = None) -> list[dict]:
     i, f = _periodo(inicio, fim)
