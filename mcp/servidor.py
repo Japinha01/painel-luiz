@@ -55,6 +55,42 @@ def _periodo(inicio: str | None, fim: str | None, dias: int = 28) -> tuple[str, 
     return i.isoformat(), f.isoformat()
 
 
+_CIDADES_BR: dict | None = None
+
+
+def _norm(t: str) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFD", t.lower())
+    return "".join(c for c in t if unicodedata.category(c) != "Mn").replace("'", " ").replace("-", " ").strip()
+
+
+def _cidades_com_estado(linhas: list[dict] | None) -> tuple[list[dict] | None, list[dict] | None]:
+    """Liga cada cidade ao seu estado e coordenadas (tabela do IBGE em cidades_br.json) e soma as views por estado.
+    O YouTube só manda o nome da cidade: em nomes repetidos (ex.: Santa Maria) vale a capital ou a primeira da lista."""
+    global _CIDADES_BR
+    if linhas is None:
+        return None, None
+    if _CIDADES_BR is None:
+        import json
+        from pathlib import Path
+        arq = Path(__file__).with_name("cidades_br.json")
+        _CIDADES_BR = json.loads(arq.read_text(encoding="utf-8")) if arq.exists() else {"ufs": {}, "cidades": {}}
+    estados: dict[str, dict] = {}
+    out = []
+    for l in linhas:
+        nome = str(l.get("city", "")).split(",")[0]
+        achou = _CIDADES_BR["cidades"].get(_norm(nome))
+        l = dict(l)
+        if achou:
+            _, uf, lat, lon, _cap = achou[0]
+            l.update(uf=uf, lat=lat, lon=lon, nome_repetido=len(achou) > 1)
+            e = estados.setdefault(uf, {"uf": uf, "estado": _CIDADES_BR["ufs"].get(uf, uf), "views": 0, "cidades": 0})
+            e["views"] += l.get("views", 0) or 0
+            e["cidades"] += 1
+        out.append(l)
+    return out, sorted(estados.values(), key=lambda e: -e["views"])
+
+
 def _titulos(ids: list[str]) -> dict[str, dict]:
     out = {}
     for v in yt().detalhes(ids):
@@ -204,8 +240,8 @@ def fontes_de_trafego(inicio: str | None = None, fim: str | None = None, video_i
 
 @mcp.tool(description="Perfil do público no período: idade e gênero (% dos espectadores com login), países, cidades, aparelhos, "
                       "sistemas, onde o vídeo foi assistido (feed de Shorts, página do vídeo...), termos buscados no YouTube que "
-                      "levaram ao canal e sites externos. Com video_id, só daquele vídeo. Idade, gênero e cidades só aparecem "
-                      "quando o YouTube tem público suficiente; estados do Brasil não existem na API. Padrão: últimos 28 dias.")
+                      "levaram ao canal e sites externos. Com video_id, só daquele vídeo. Cidades vêm com estado (UF) e coordenadas, e há a soma por estado "
+                      "feita a partir das cidades. Idade, gênero e cidades só aparecem quando o YouTube tem público suficiente. Padrão: últimos 28 dias.")
 def perfil_do_publico(inicio: str | None = None, fim: str | None = None, video_id: str | None = None) -> dict:
     i, f = _periodo(inicio, fim)
     filtro = f"video=={video_id}" if video_id else None
@@ -219,19 +255,24 @@ def perfil_do_publico(inicio: str | None = None, fim: str | None = None, video_i
     def com(extra):
         return f"{filtro};{extra}" if filtro else extra
 
-    return {
-        "periodo": {"de": i, "ate": f},
-        "idade_genero": rel("viewerPercentage", "ageGroup,gender", ordenar="gender,ageGroup"),
-        "genero": rel("viewerPercentage", "gender"),
-        "idade": rel("viewerPercentage", "ageGroup", ordenar="ageGroup"),
-        "paises": rel("views,estimatedMinutesWatched,averageViewPercentage", "country", ordenar="-views", limite=25),
-        "cidades": rel("views,estimatedMinutesWatched", "city", ordenar="-views", limite=25),
-        "dispositivos": rel("views,estimatedMinutesWatched", "deviceType", ordenar="-views"),
-        "sistemas": rel("views", "operatingSystem", ordenar="-views", limite=10),
-        "onde_assistiu": rel("views,estimatedMinutesWatched", "insightPlaybackLocationType", ordenar="-views"),
-        "termos_busca": rel("views", "insightTrafficSourceDetail", filtros=com("insightTrafficSourceType==YT_SEARCH"), ordenar="-views", limite=25),
-        "sites_externos": rel("views", "insightTrafficSourceDetail", filtros=com("insightTrafficSourceType==EXT_URL"), ordenar="-views", limite=15),
+    pedidos = {
+        "idade_genero": dict(met="viewerPercentage", dim="ageGroup,gender", ordenar="gender,ageGroup"),
+        "genero": dict(met="viewerPercentage", dim="gender"),
+        "idade": dict(met="viewerPercentage", dim="ageGroup", ordenar="ageGroup"),
+        "paises": dict(met="views,estimatedMinutesWatched,averageViewPercentage", dim="country", ordenar="-views", limite=25),
+        "cidades": dict(met="views,estimatedMinutesWatched", dim="city", ordenar="-views", limite=200),
+        "dispositivos": dict(met="views,estimatedMinutesWatched", dim="deviceType", ordenar="-views"),
+        "sistemas": dict(met="views", dim="operatingSystem", ordenar="-views", limite=10),
+        "onde_assistiu": dict(met="views,estimatedMinutesWatched", dim="insightPlaybackLocationType", ordenar="-views"),
+        "termos_busca": dict(met="views", dim="insightTrafficSourceDetail", filtros=com("insightTrafficSourceType==YT_SEARCH"), ordenar="-views", limite=25),
+        "sites_externos": dict(met="views", dim="insightTrafficSourceDetail", filtros=com("insightTrafficSourceType==EXT_URL"), ordenar="-views", limite=15),
     }
+    yt()._access_token()  # renova o acesso uma vez antes de pedir tudo em paralelo
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        res = dict(zip(pedidos, ex.map(lambda kw: rel(**kw), pedidos.values())))
+    res["cidades"], res["estados_pelas_cidades"] = _cidades_com_estado(res["cidades"])
+    return {"periodo": {"de": i, "ate": f}, **res}
 
 
 @mcp.tool(description="Compara Shorts, vídeos longos e lives no período: views, minutos, % assistida e inscritos ganhos. Padrão: últimos 28 dias.")

@@ -88,6 +88,14 @@ nav.subtabs button[aria-selected="true"]{background:var(--accent-soft);border-co
 .chart svg{display:block;width:100%;overflow:visible}
 .chart text{fill:var(--muted);font-family:var(--f-mono);font-size:10px}
 .tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:.78rem;padding:6px 8px;border-radius:8px;white-space:nowrap;transform:translate(-50%,-100%);z-index:2}
+.mapa-wrap{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;align-items:start}
+.mapa-wrap h3{margin-bottom:6px}
+.mapa svg{width:100%;height:auto;display:block}
+.mapa .uf{stroke:var(--panel);stroke-width:1.2;transition:opacity .15s}
+.mapa .uf:hover{opacity:.8}
+.mapa .cid{fill:var(--amber);fill-opacity:.75;stroke:var(--panel);stroke-width:1.2}
+.mapa .sigla{font-size:10px;fill:var(--muted);pointer-events:none;text-anchor:middle;font-family:var(--f-mono,monospace)}
+@media (max-width:760px){.mapa-wrap{grid-template-columns:1fr}}
 .empty{color:var(--muted);font-size:.9rem;padding:18px 0;text-align:center}
 
 .hbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;font-size:.9rem}
@@ -368,11 +376,15 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
         <h3>Gênero</h3><div id="demoGenero"></div>
         <h3>Idade</h3><div id="demoIdade"></div>
         <p class="explain">Conta só quem assiste com login no Google. O YouTube esconde idade e gênero enquanto o público do período é pequeno; aparece aqui sozinho quando liberar.</p></div>
-      <div class="card"><h2>Onde estão</h2>
-        <h3>Países</h3><div id="paises"></div>
-        <h3>Cidades</h3><div id="cidades"></div>
-        <p class="explain">A API do YouTube não separa por estado no Brasil (só nos EUA), por isso não há mapa por estado. Cidades só aparecem quando há views suficientes em cada uma.</p></div>
+      <div class="card"><h2>Países</h2><div id="paises"></div></div>
     </div>
+    <div class="card"><div class="row"><h2>Mapa do público</h2>
+        <select id="mapaPer" aria-label="Período do mapa"><option value="painel">Período do painel</option><option value="365">Últimos 12 meses</option><option value="tudo">Desde o início</option></select></div>
+      <div class="mapa-wrap">
+        <div class="mapa" id="mapaBR"></div>
+        <div><h3>Estados</h3><div id="estados"></div><h3>Cidades</h3><div id="cidades"></div></div>
+      </div>
+      <p class="explain" id="mapaNota">O YouTube só informa a cidade; o estado vem da tabela de municípios do IBGE. Cidades com poucas views ficam de fora (regra de privacidade do YouTube), então o mapa enche conforme o canal cresce. Em nomes repetidos (ex.: Santa Maria) o mapa escolhe a capital ou, se não houver, uma das cidades com esse nome.</p></div>
     <div class="grid two">
       <div class="card"><h2>Aparelhos</h2><div id="aparelhos"></div><h3>Sistema</h3><div id="sistemas"></div></div>
       <div class="card"><h2>Onde assistem</h2><div id="ondeAssiste"></div>
@@ -594,6 +606,7 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 
   <p class="foot" id="foot">Dados: YouTube Analytics do canal, atualizados a cada 10 minutos. Impressões e CTR de miniatura só aparecem no YouTube Studio.</p>
 </div>
+<script src="mapa_brasil.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
