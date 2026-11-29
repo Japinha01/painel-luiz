@@ -121,7 +121,8 @@ Fica desligado até você fazer isto:
 | Ferramenta | O que responde |
 |---|---|
 | `canal_resumo` | Inscritos, views totais, nº de vídeos |
-| `listar_videos` | Vídeos recentes com views, curtidas, comentários, duração e se é Short |
+| `listar_videos` | Vídeos recentes com views, curtidas, comentários, duração, se é Short e se está programado |
+| `videos_agendados` | Vídeos programados no Studio e a data em que vão ao ar |
 | `metricas_diarias` | Views, minutos, duração média, inscritos +/−, curtidas, compart. por dia |
 | `metricas_por_video` | Tudo por vídeo no período, incluindo % média assistida |
 | `melhores_videos` | Ranking com nota 0–100 |

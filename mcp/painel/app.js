@@ -110,8 +110,8 @@ function loadAll(fresh){
 }
 
 // ---------- abas ----------
-const TABS_SIMPLE = [["geral","Visão geral"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendar upload"]];
-const TABS_DETAIL = [["geral","Visão geral"],["videos","Vídeos"],["audiencia","Audiência"],["retencao","Retenção"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendar upload"]];
+const TABS_SIMPLE = [["geral","Visão geral"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
+const TABS_DETAIL = [["geral","Visão geral"],["videos","Vídeos"],["audiencia","Audiência"],["retencao","Retenção"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
 function renderTabs(){
   const list = S.mode === "detalhado" ? TABS_DETAIL : TABS_SIMPLE;
   if (!list.some(t => t[0] === S.tab)) S.tab = "geral";
@@ -594,7 +594,7 @@ function snapshot(){
     canal, periodo_dias:S.days,
     comparacao: S.data.comp.rows || null,
     videos: vids,
-    publicados_recentes: asArr(S.data.videos.rows).map(v => ({id:v.id, titulo:v.titulo, publicado:v.publicado, tipo:v.short?"short":"longo", duracao_s:v.duracao_s, views:v.views})),
+    publicados_recentes: asArr(S.data.videos.rows).map(v => ({id:v.id, titulo:v.titulo, publicado:v.publicado, tipo:v.short?"short":"longo", duracao_s:v.duracao_s, views:v.views, visibilidade:v.visibilidade, agendado_para:v.agendado_para || null})),
     fontes_de_trafego: asArr(S.data.fontes.rows),
     shorts_vs_longos: asArr(S.data.tipos.rows),
     melhor_dia: asArr(S.data.dia.rows),
@@ -852,7 +852,33 @@ function renderRecados(force){
 }
 
 // ---------- AGENDAR UPLOAD ----------
-let agItems = [], agConf = null;
+let agItems = [], agConf = null, prog = null, progErr = null;
+async function loadProgramados(fresh){
+  try{ const j = await api("/api/dados/videos_agendados" + (fresh ? "?fresco=1" : "")); prog = j.dados || []; progErr = null; }
+  catch(e){ progErr = e; }
+  scheduleRender();
+}
+const fmtQuando = (iso) => new Date(iso).toLocaleString("pt-BR",{weekday:"short", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"});
+function faltam(iso){
+  const ms = new Date(iso) - Date.now(); if (ms <= 0) return "agora";
+  const h = Math.round(ms/3600000); return h < 24 ? "em " + h + "h" : "em " + Math.round(h/24) + " dia" + (Math.round(h/24) > 1 ? "s" : "");
+}
+function renderProgramados(box, max){
+  if (progErr){ box.innerHTML = ""; box.appendChild(el("div","empty", errCopy(progErr))); return; }
+  if (prog === null){ box.innerHTML = '<div class="empty">Carregando…</div>'; return; }
+  if (!prog.length){ box.innerHTML = '<div class="empty">Nenhum vídeo programado no momento.</div>'; return; }
+  box.textContent = "";
+  for (const v of prog.slice(0, max || 99)){
+    const r = el("div","vrow");
+    r.append(el("span","chip neutral", v.short ? "Short" : "Longo"));
+    const t = el("div","vtitle");
+    const id = safeId(v.id);
+    const ttl = el(id ? "a" : "span", null, v.titulo); if (id){ ttl.href = "https://studio.youtube.com/video/" + id + "/edit"; ttl.target = "_blank"; ttl.rel = "noopener"; }
+    t.append(ttl, el("div","explain", fmtQuando(v.agendado_para)));
+    r.append(t, el("span","chip", faltam(v.agendado_para)));
+    box.appendChild(r);
+  }
+}
 const AG_STATUS = {recebendo:["recebendo","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"]};
 async function loadAgenda(){
   try{ const j = await api("/api/agendamentos"); agItems = j.itens || []; agConf = !!j.configurado; }catch(e){ agConf = false; }
@@ -860,6 +886,7 @@ async function loadAgenda(){
   if (agItems.some(x => x.status === "recebendo" || x.status === "enviando")) setTimeout(loadAgenda, 5000);
 }
 function renderAgenda(){
+  renderProgramados($("progList"));
   $("agSetup").hidden = agConf !== false; $("agForm").hidden = !agConf;
   const box = $("agList");
   if (!agItems.length){ box.innerHTML = '<div class="empty">Nenhum envio ainda.</div>'; return; }
@@ -902,7 +929,7 @@ $("agFormEl").addEventListener("submit", (e) => {
 // ---------- render principal ----------
 function render(){
   renderTabs(); renderBanner(); setUpdated();
-  if (S.tab === "geral") renderGeral();
+  if (S.tab === "geral"){ renderGeral(); $("nextCard").hidden = !(prog && prog.length); if (prog && prog.length) renderProgramados($("nextList"), 3); }
   if (S.tab === "videos") renderVideos();
   if (S.tab === "audiencia") renderAudiencia();
   if (S.tab === "retencao") fillRetSelect();
@@ -917,7 +944,7 @@ $("modeSimple").onclick = () => { S.mode = "simples"; store.set("bc.mode","simpl
 $("modeDetail").onclick = () => { S.mode = "detalhado"; store.set("bc.mode","detalhado"); render(); };
 $("period").value = String(S.days);
 $("period").onchange = (e) => { S.days = Number(e.target.value) || 28; store.set("bc.days", String(S.days)); retCache = {}; retSel = null; loadAll(false); };
-$("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); };
+$("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(true); };
 $("retVideo").onchange = (e) => { retSel = e.target.value; loadRet(retSel); };
 $("ansSimple").onclick = () => { S.ans = "simples"; $("ansSimple").setAttribute("aria-pressed","true"); $("ansDetail").setAttribute("aria-pressed","false"); };
 $("ansDetail").onclick = () => { S.ans = "detalhado"; $("ansSimple").setAttribute("aria-pressed","false"); $("ansDetail").setAttribute("aria-pressed","true"); };
@@ -942,7 +969,7 @@ function start(me){
   $("who").textContent = me.nome;
   if (started){ loadAll(false); return; }
   started = true;
-  loadAll(false); loadEvals(); loadRecados(); loadAgenda();
+  loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false);
   setInterval(() => { if (!document.hidden) loadRecados(); }, 15000);
 }
 buildCtas();

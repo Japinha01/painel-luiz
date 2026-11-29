@@ -58,7 +58,20 @@ def canal_resumo() -> dict:
             "views_totais": int(s.get("viewCount", 0)), "videos": int(s.get("videoCount", 0))}
 
 
-@mcp.tool(description="Lista os vídeos mais recentes com views, curtidas, comentários, duração e se parece Short (≤ 3 min).")
+def _agendado(v: dict) -> str | None:
+    """Data/hora (UTC, ISO) em que um vídeo privado vai ficar público, se estiver programado no Studio."""
+    stt = v.get("status", {})
+    quando = stt.get("publishAt")
+    if stt.get("privacyStatus") == "private" and quando:
+        try:
+            if dt.datetime.fromisoformat(quando.replace("Z", "+00:00")) > dt.datetime.now(dt.timezone.utc):
+                return quando
+        except ValueError:
+            pass
+    return None
+
+
+@mcp.tool(description="Lista os vídeos mais recentes com views, curtidas, comentários, duração, se parece Short (≤ 3 min), visibilidade (public/unlisted/private) e, se estiver programado, a data em que vai ao ar.")
 def listar_videos(limite: int = 30) -> list[dict]:
     limite = max(1, min(limite, 200))
     out = []
@@ -66,8 +79,15 @@ def listar_videos(limite: int = 30) -> list[dict]:
         st, seg = v.get("statistics", {}), segundos_iso(v["contentDetails"].get("duration", ""))
         out.append({"id": v["id"], "titulo": v["snippet"]["title"], "publicado": v["snippet"]["publishedAt"][:10],
                     "duracao_s": seg, "short": seg <= 180, "views": int(st.get("viewCount", 0)),
-                    "curtidas": int(st.get("likeCount", 0)), "comentarios": int(st.get("commentCount", 0))})
+                    "curtidas": int(st.get("likeCount", 0)), "comentarios": int(st.get("commentCount", 0)),
+                    "visibilidade": v.get("status", {}).get("privacyStatus", "public"), "agendado_para": _agendado(v)})
     return out
+
+
+@mcp.tool(description="Vídeos programados no YouTube Studio que ainda não foram ao ar, com a data e hora (UTC) de publicação, do mais próximo para o mais distante.")
+def videos_agendados(limite: int = 100) -> list[dict]:
+    vids = [v for v in listar_videos(limite) if v["agendado_para"]]
+    return sorted(vids, key=lambda v: v["agendado_para"])
 
 
 @mcp.tool(description="Métricas do canal dia a dia: views, minutos assistidos, duração média, inscritos ganhos e perdidos, curtidas e compartilhamentos. Padrão: últimos 28 dias.")
@@ -155,7 +175,7 @@ def comparar_periodos(dias: int = 28) -> dict:
 
 @mcp.tool(description="Melhor dia da semana para publicar: mediana das views no dia de publicação e nos 7 dias seguintes, por dia da semana, a partir dos vídeos recentes.")
 def melhor_dia_para_postar(limite: int = 60) -> list[dict]:
-    vids = listar_videos(limite)
+    vids = [v for v in listar_videos(limite) if v["visibilidade"] == "public"]
     nomes = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
     grupos: dict[int, list[int]] = {}
     for v in vids:

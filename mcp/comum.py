@@ -83,7 +83,7 @@ class YouTube:
     def detalhes(self, ids: list[str]) -> list[dict]:
         out = []
         for i in range(0, len(ids), 50):
-            d = self._get(f"{DATA_API}/videos", {"part": "snippet,contentDetails,statistics", "id": ",".join(ids[i:i + 50])})
+            d = self._get(f"{DATA_API}/videos", {"part": "snippet,contentDetails,statistics,status", "id": ",".join(ids[i:i + 50])})
             out += d.get("items", [])
         return out
 

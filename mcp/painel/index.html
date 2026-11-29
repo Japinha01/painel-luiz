@@ -229,6 +229,10 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
       <div class="card"><h3>Minutos assistidos por dia</h3><div class="chart" id="chartMin"></div></div>
       <div class="card"><h3>Inscritos ganhos e perdidos</h3><div class="chart" id="chartSubs"></div></div>
     </div>
+    <div class="card" id="nextCard" hidden>
+      <div class="row"><h2>Próximos vídeos</h2><span class="explain">Programados no YouTube</span></div>
+      <div class="list" id="nextList"></div>
+    </div>
     <div class="card" id="topCard">
       <div class="row"><h2>Vídeos que mais funcionaram</h2><span class="chip neutral" title="Nota de 0 a 100: 35% views, 30% quanto assistiram, 20% inscritos por mil views, 15% compartilhamentos">nota 0–100</span></div>
       <ol class="list" id="topList"></ol>
@@ -360,6 +364,10 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 
   <!-- AGENDAR UPLOAD -->
   <section id="tab-agendar" data-tab="agendar" class="grid" hidden>
+    <div class="card">
+      <div class="row"><h2>Programados no YouTube</h2><span class="explain">Vídeos agendados no Studio (ou por aqui) que ainda não foram ao ar</span></div>
+      <div class="list" id="progList"><div class="empty">Carregando…</div></div>
+    </div>
     <div class="card" id="agSetup" hidden>
       <h2>Agendador ainda não configurado</h2>
       <p>Para enviar e agendar vídeos daqui, a VPS precisa de uma autorização extra do canal, com permissão de envio. O passo a passo está no README do projeto (seção “Agendador de upload”).</p>

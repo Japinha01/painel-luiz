@@ -82,6 +82,7 @@ FERRAMENTAS = {
     "shorts_vs_longos": (ferr.shorts_vs_longos, {"inicio": _data, "fim": _data}),
     "comparar_periodos": (ferr.comparar_periodos, {"dias": _int(1, 365)}),
     "melhor_dia_para_postar": (ferr.melhor_dia_para_postar, {"limite": _int(1, 200)}),
+    "videos_agendados": (ferr.videos_agendados, {"limite": _int(1, 200)}),
 }
 _cache: dict = {}
 _cache_lock = threading.Lock()
