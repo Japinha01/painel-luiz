@@ -64,6 +64,7 @@ function errCopy(e){
   const c = e && e.code;
   if (c === "rede") return "Sem conexão com o painel. Confira a internet e clique em Atualizar.";
   if (c === "http_401") return "Entre com a senha do painel.";
+  if ((c === "http_502" || c === "http_503" || c === "http_504") && /^Erro \d+$/.test(e.message || "")) return "O servidor do painel está reiniciando ou fora do ar. Espere uns segundos e clique em Atualizar.";
   if (c === "http_502") return "O YouTube devolveu um erro: " + (e.message || "sem detalhe") + ". Se for de autorização, rode o autorizar.py de novo (README).";
   if (c === "http_429") return e.message;
   return (e && e.message) || "Não deu para buscar os dados agora. Clique em Atualizar.";
