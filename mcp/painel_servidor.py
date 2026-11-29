@@ -248,7 +248,16 @@ def limpar_avaliacao(corpo, autor):
         "mudar": mudar, "gancho_sugerido": txt(r.get("gancho_sugerido"), 400),
         "titulos": [txt(x, 150) for x in (r.get("titulos") or [])[:5]], "parecido_com": txt(r.get("parecido_com"), 150),
         "video_id": None, "publicado": None, "real7": None, "real28": None,
+        **_vinculo(corpo),
     }
+
+
+def _vinculo(corpo):
+    """Avaliação feita a partir de um vídeo programado já nasce ligada a ele."""
+    vid, pub = corpo.get("video_id"), corpo.get("publicado")
+    if isinstance(vid, str) and RE_VIDEO.match(vid) and isinstance(pub, str) and RE_DATA.match(pub):
+        return {"video_id": vid, "publicado": pub}
+    return {}
 
 
 # ---------------------------------------------------------------- recados

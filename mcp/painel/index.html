@@ -366,7 +366,17 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   <section id="tab-agendar" data-tab="agendar" class="grid" hidden>
     <div class="card">
       <div class="row"><h2>Programados no YouTube</h2><span class="explain">Vídeos agendados no Studio (ou por aqui) que ainda não foram ao ar</span></div>
+      <p class="explain">Cada vídeo ganha uma <strong>pré-nota</strong> calculada na hora pelas regras do canal (título, duração, tema e dia) e a conferência da data. Para a nota completa, avalie com o Claude: a avaliação já fica ligada ao vídeo e o resultado real é medido sozinho depois que ele for ao ar.</p>
       <div class="list" id="progList"><div class="empty">Carregando…</div></div>
+      <div class="row" style="justify-content:flex-start" id="progActs" hidden>
+        <button class="btn primary" type="button" id="progAll">Avaliar todos no Claude</button>
+        <a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">Abrir o Claude</a>
+      </div>
+      <div id="progPaste" hidden>
+        <label class="field"><span class="eyebrow">Resposta do Claude</span>
+          <textarea id="progAnswer" rows="4" placeholder="Cole aqui a resposta inteira do Claude" style="border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0"></textarea></label>
+        <div class="row" style="justify-content:flex-start"><button class="btn primary" type="button" id="progSave">Salvar avaliações</button><span class="explain" id="progStatus"></span></div>
+      </div>
     </div>
     <div class="card" id="agSetup" hidden>
       <h2>Agendador ainda não configurado</h2>

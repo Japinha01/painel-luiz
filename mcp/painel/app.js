@@ -886,7 +886,7 @@ async function loadAgenda(){
   if (agItems.some(x => x.status === "recebendo" || x.status === "enviando")) setTimeout(loadAgenda, 5000);
 }
 function renderAgenda(){
-  renderProgramados($("progList"));
+  renderProgramadosDetalhe($("progList"));
   $("agSetup").hidden = agConf !== false; $("agForm").hidden = !agConf;
   const box = $("agList");
   if (!agItems.length){ box.innerHTML = '<div class="empty">Nenhum envio ainda.</div>'; return; }
@@ -925,6 +925,119 @@ $("agFormEl").addEventListener("submit", (e) => {
   xhr.onerror = () => { $("agGo").disabled = false; $("agProg").hidden = true; $("agStatus").textContent = "O envio caiu. Tente de novo."; };
   xhr.send(f);
 });
+
+
+// ---------- conferência e avaliação dos programados ----------
+const DIAS_SEMANA = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
+function dataLocal(iso){ const d = new Date(iso); return dateStr(new Date(d.getTime() - d.getTimezoneOffset()*60000)); }
+function conferirDia(v){
+  const dia = DIAS_SEMANA[new Date(v.agendado_para).getDay()];
+  const tab = asArr(S.data.dia.rows);
+  const conf = tab.filter(r => n(r.videos) >= 2).sort((a,b) => n(b.mediana_views_7d) - n(a.mediana_views_7d));
+  const best = conf[0], row = tab.find(r => r.dia === dia);
+  const fb = (r) => r.dia + " (mediana " + fmt1.format(n(r.mediana_views_7d)) + " views na 1ª semana, " + r.videos + " vídeos)";
+  let kind = "neutral", texto;
+  if (!tab.length) texto = "Ainda não há histórico de dias para comparar.";
+  else if (!row || n(row.videos) < 2) texto = "Poucos vídeos postados na " + dia + " para saber se é bom dia." + (best ? " Melhor dia até agora: " + fb(best) + "." : "");
+  else if (best && row.dia === best.dia){ kind = "ok"; texto = "Bom dia: " + fb(row) + " é o melhor do canal até agora."; }
+  else if (best && n(row.mediana_views_7d) <= n(best.mediana_views_7d) * 0.5){ kind = "bad"; texto = dia[0].toUpperCase() + dia.slice(1) + " rende pouco: " + fb(row) + ", contra " + fb(best) + ". Vale mover para " + best.dia + "."; }
+  else { kind = "warn"; texto = dia[0].toUpperCase() + dia.slice(1) + " é razoável: " + fb(row) + ". O melhor até agora é " + fb(best) + "."; }
+  const mesmo = (prog || []).filter(o => o.id !== v.id && dataLocal(o.agendado_para) === dataLocal(v.agendado_para));
+  if (mesmo.length){ texto += " Outro vídeo programado no mesmo dia: “" + mesmo[0].titulo + "”."; if (kind === "ok" || kind === "neutral") kind = "warn"; }
+  return {kind, texto, dia};
+}
+function preNota(v){
+  const itens = [];
+  const t = String(v.titulo || "");
+  let pt = 0; const obsT = [];
+  if (t.length >= 25 && t.length <= 70) pt += 10; else { pt += 4; obsT.push(t.length < 25 ? "título curto" : "título longo"); }
+  if (/^[a-zà-ú]/.test(t) || /\breels\b/i.test(t)) obsT.push("parece rascunho (minúscula ou “reels”)"); else pt += 8;
+  if (/\d|\?/.test(t)) pt += 7; else { pt += 3; obsT.push("sem número nem pergunta"); }
+  itens.push({nome:"Título", pts:pt, max:25, obs: obsT.length ? obsT.join(", ") : "claro e direto"});
+  const vids = videosMerged();
+  if (v.short){
+    const bons = vids.filter(x => x.short && x.views >= 15 && x.pct >= 55);
+    if (bons.length){
+      const g = bons.reduce((a,x) => a + x.dur, 0) / bons.length;
+      const p = Math.round(25 * Math.max(0, 1 - Math.abs(v.duracao_s - g) / g));
+      itens.push({nome:"Duração", pts:p, max:25, obs:"este tem " + v.duracao_s + "s; os Shorts que mais seguram têm ~" + Math.round(g) + "s"});
+    } else itens.push({nome:"Duração", pts:15, max:25, obs:"ainda sem Shorts bons para comparar"});
+  } else itens.push({nome:"Duração", pts:15, max:25, obs:"poucos vídeos longos para comparar"});
+  const top = vids.filter(x => x.nota != null).sort((a,b) => b.nota - a.nota).slice(0, 3);
+  let sim = 0, par = null; top.forEach(x => { const s = titleSim(t, x.titulo); if (s > sim){ sim = s; par = x; } });
+  itens.push({nome:"Tema", pts:Math.round(25 * Math.min(1, sim * 1.5)), max:25, obs: par && sim > 0 ? "parecido com “" + par.titulo + "”" : "tema diferente dos melhores vídeos"});
+  const cd = conferirDia(v);
+  itens.push({nome:"Dia", pts:{ok:25, neutral:15, warn:15, bad:5}[cd.kind], max:25, obs: cd.dia});
+  return {total: itens.reduce((a,i) => a + i.pts, 0), itens};
+}
+function avalDoVideo(id){ return evals.filter(e => e.video_id === id).sort((a,b) => b.criado_em.localeCompare(a.criado_em))[0] || null; }
+function progPrompt(lista){
+  const cal = calibration();
+  const itens = lista.map(v => ({id:v.id, titulo:v.titulo, formato: v.short ? "Short" : "vídeo longo", duracao_s:v.duracao_s, descricao:v.descricao || "", tags:v.tags || [], vai_ao_ar: fmtQuando(v.agendado_para), conferencia_do_dia: conferirDia(v).texto}));
+  return "Você avalia vídeos JÁ PROGRAMADOS (ainda não publicados) de um canal brasileiro de YouTube sobre finanças e contabilidade. Seja direto e específico, em português do Brasil. Você não vê o vídeo: avalie pelo título, descrição, tags, formato, duração e data, comparando com o histórico do canal.\n\n" +
+    "VÍDEOS PROGRAMADOS:\n" + JSON.stringify(itens) +
+    "\n\nHISTÓRICO DO CANAL (últimos " + S.days + " dias):\n" + snapshot() +
+    "\n\nAPRENDIZADO COM AVALIAÇÕES ANTERIORES:\n" + cal.text + (cal.list.length ? "\n" + JSON.stringify(cal.list) : "") +
+    "\n\nPara cada vídeo: dê a nota, preveja o resultado, diga o que mudar ainda antes de ir ao ar (título, descrição, data) e se a data é boa. Explique o que quiser primeiro e TERMINE com um bloco de código JSON com um ARRAY, um objeto por vídeo, exatamente neste formato:\n" +
+    '```json\n[{"id": "id do vídeo", "nota": 0-100, "previsao_views_7d": número, "previsao_pct_assistida": número 0-100, "resumo": "2 frases", "pontos_fortes": ["..."], "mudar": [{"o_que": "...", "por_que": "...", "como": "..."}], "gancho_sugerido": "", "titulos": ["3 opções"], "parecido_com": "título do vídeo do histórico mais parecido"}]\n```';
+}
+function lerAvaliacoes(t){
+  const s = String(t);
+  const cands = [...s.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map(m => m[1]).reverse();
+  const a = s.indexOf("["), b = s.lastIndexOf("]"); if (a >= 0 && b > a) cands.push(s.slice(a, b + 1));
+  const c = s.indexOf("{"), d = s.lastIndexOf("}"); if (c >= 0 && d > c) cands.push(s.slice(c, d + 1));
+  for (const x of cands){ try{ const j = JSON.parse(x); const arr = Array.isArray(j) ? j : [j]; const ok = arr.filter(o => o && typeof o === "object" && "nota" in o); if (ok.length) return ok; }catch(e){} }
+  return [];
+}
+function abrirColagem(){ $("progPaste").hidden = false; }
+$("progAll").onclick = () => { if (!prog || !prog.length) return; copiar(progPrompt(prog), "Pedido copiado com " + prog.length + " vídeo(s). Cole no Claude e traga a resposta de volta aqui."); abrirColagem(); };
+$("progSave").onclick = async () => {
+  const lista = lerAvaliacoes($("progAnswer").value);
+  if (!lista.length){ $("progStatus").textContent = "Não achei as avaliações na resposta. Cole a resposta inteira, incluindo o bloco com [ … ]."; return; }
+  $("progSave").disabled = true; let salvos = 0, ign = 0;
+  for (const r of lista){
+    const v = (prog || []).find(x => x.id === r.id) || ((prog || []).length === 1 && lista.length === 1 ? prog[0] : null);
+    if (!v){ ign++; continue; }
+    try{
+      await api("/api/avaliacoes", {method:"POST", json:{titulo:v.titulo, tipo: v.short ? "short" : "longo", duracao_s: v.duracao_s, roteiro: v.descricao || "", resultado: r, video_id: v.id, publicado: dataLocal(v.agendado_para)}});
+      salvos++;
+    }catch(e){ ign++; }
+  }
+  $("progSave").disabled = false;
+  $("progStatus").textContent = salvos + " avaliação(ões) salva(s)" + (ign ? "; " + ign + " não bateram com nenhum vídeo programado." : ".");
+  if (salvos){ $("progAnswer").value = ""; await loadEvals(); renderAgenda(); }
+};
+function renderProgramadosDetalhe(box){
+  $("progActs").hidden = !(prog && prog.length);
+  if (progErr || prog === null || !prog.length){ renderProgramados(box); return; }
+  box.textContent = "";
+  for (const v of prog){
+    const it = el("div","evitem");
+    const head = el("div","row");
+    const left = el("div"); left.style.minWidth = "0";
+    const id = safeId(v.id);
+    const ttl = el(id ? "a" : "strong", "vtitle", v.titulo); if (id){ ttl.href = "https://studio.youtube.com/video/" + id + "/edit"; ttl.target = "_blank"; ttl.rel = "noopener"; ttl.style.fontWeight = "600"; ttl.style.color = "inherit"; }
+    left.append(ttl, el("div","explain", (v.short ? "Short" : "Vídeo longo") + " · " + v.duracao_s + "s · vai ao ar " + fmtQuando(v.agendado_para) + " (" + faltam(v.agendado_para) + ")"));
+    const pn = preNota(v), av = avalDoVideo(v.id);
+    const chips = el("div","acts");
+    chips.append(el("span","chip " + (pn.total >= 70 ? "" : pn.total >= 50 ? "warn" : "bad"), "pré-nota " + pn.total));
+    if (av) chips.append(el("span","chip " + (av.nota >= 70 ? "" : av.nota >= 45 ? "warn" : "bad"), "Claude " + av.nota));
+    head.append(left, chips); it.appendChild(head);
+    const cd = conferirDia(v);
+    const dl = el("div","row"); dl.style.justifyContent = "flex-start"; dl.style.flexWrap = "nowrap"; dl.style.alignItems = "flex-start";
+    dl.append(el("span","chip " + (cd.kind === "ok" ? "" : cd.kind), "data"), el("span","explain", cd.texto)); it.appendChild(dl);
+    const det = document.createElement("details");
+    det.appendChild(el("summary", null, av ? "Ver pré-nota e avaliação do Claude" : "Ver pré-nota"));
+    const ul = el("ul"); pn.itens.forEach(i => ul.appendChild(el("li", null, i.nome + ": " + i.pts + "/" + i.max + " — " + i.obs))); det.appendChild(ul);
+    if (av){ const inner = el("div","md"); renderEvalResult(inner, av, true); det.appendChild(inner); }
+    it.appendChild(det);
+    const acts = el("div","acts");
+    const b = el("button","btn sm", av ? "Reavaliar no Claude" : "Avaliar no Claude"); b.type = "button";
+    b.onclick = () => { copiar(progPrompt([v]), "Pedido copiado. Cole no Claude e traga a resposta de volta aqui."); abrirColagem(); };
+    acts.appendChild(b); it.appendChild(acts);
+    box.appendChild(it);
+  }
+}
 
 // ---------- render principal ----------
 function render(){

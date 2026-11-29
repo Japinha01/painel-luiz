@@ -84,10 +84,17 @@ def listar_videos(limite: int = 30) -> list[dict]:
     return out
 
 
-@mcp.tool(description="Vídeos programados no YouTube Studio que ainda não foram ao ar, com a data e hora (UTC) de publicação, do mais próximo para o mais distante.")
+@mcp.tool(description="Vídeos programados no YouTube Studio que ainda não foram ao ar: título, descrição, tags, duração, se é Short e a data e hora (UTC) de publicação, do mais próximo para o mais distante. Útil para avaliar os vídeos antes de irem ao ar.")
 def videos_agendados(limite: int = 100) -> list[dict]:
-    vids = [v for v in listar_videos(limite) if v["agendado_para"]]
-    return sorted(vids, key=lambda v: v["agendado_para"])
+    out = []
+    for v in yt().videos_recentes(max(1, min(limite, 200))):
+        quando = _agendado(v)
+        if not quando:
+            continue
+        sn, seg = v["snippet"], segundos_iso(v["contentDetails"].get("duration", ""))
+        out.append({"id": v["id"], "titulo": sn["title"], "descricao": (sn.get("description") or "")[:1500],
+                    "tags": (sn.get("tags") or [])[:20], "duracao_s": seg, "short": seg <= 180, "agendado_para": quando})
+    return sorted(out, key=lambda v: v["agendado_para"])
 
 
 @mcp.tool(description="Métricas do canal dia a dia: views, minutos assistidos, duração média, inscritos ganhos e perdidos, curtidas e compartilhamentos. Padrão: últimos 28 dias.")
