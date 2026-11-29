@@ -239,6 +239,17 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 .drop-tx{display:flex;flex-direction:column;min-width:0}
 .drop-tx strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .drop-tx span{font-size:.85rem;color:var(--muted)}
+.gv-busca{border:1px solid var(--line);border-radius:999px;padding:6px 14px;background:var(--panel);color:var(--ink);font:inherit;min-width:0;flex:1 1 180px}
+.gv-item{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px;align-items:center}
+.gv-item img,.gv-mini{width:120px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:var(--line);display:block}
+.gv-meta{display:flex;flex-direction:column;gap:4px;min-width:0}
+.gv-meta strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gv-form{display:flex;flex-direction:column;gap:10px}
+.gv-form input[type=text],.gv-form textarea,.gv-form select,.gv-form input[type=datetime-local]{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0;width:100%}
+.gv-cont{font-size:.78rem;color:var(--muted);text-align:right}
+.gv-perigo{border-top:1px solid var(--line);padding-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn.perigo{border-color:var(--bad);color:var(--bad)}
+.btn.perigo.armado{background:var(--bad);color:#fff}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:.88rem;z-index:40}
 </style>
 </head>
@@ -467,6 +478,25 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
           <textarea id="progAnswer" rows="4" placeholder="Cole aqui a resposta inteira do Claude" style="border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0"></textarea></label>
         <div class="row" style="justify-content:flex-start"><button class="btn primary" type="button" id="progSave">Salvar avaliações</button><span class="explain" id="progStatus"></span></div>
       </div>
+    </div>
+  </section>
+
+  <!-- MEUS VÍDEOS -->
+  <section id="tab-gerenciar" data-tab="gerenciar" class="grid" hidden>
+    <div class="row">
+      <h2>Meus vídeos</h2>
+      <div class="controls">
+        <input type="search" id="gvBusca" placeholder="Buscar pelo título" aria-label="Buscar vídeo" class="gv-busca">
+        <select id="gvFiltro" aria-label="Situação">
+          <option value="">Todos</option><option value="public">Públicos</option><option value="agendado">Programados</option>
+          <option value="unlisted">Não listados</option><option value="private">Privados</option><option value="falha">Com problema</option>
+        </select>
+      </div>
+    </div>
+    <p class="explain" id="gvResumo"></p>
+    <div class="cm-layout">
+      <div class="cm-list" id="gvList"><div class="empty">Carregando vídeos…</div></div>
+      <div class="card cm-detail vazio" id="gvDetail"><div class="empty">Escolha um vídeo para editar.</div></div>
     </div>
   </section>
 

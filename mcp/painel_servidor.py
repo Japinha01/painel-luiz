@@ -308,12 +308,14 @@ def _token_upload():
     return r["access_token"]
 
 
-def google_escrita(metodo, caminho, params, corpo=None):
-    """Chamada à YouTube Data API com a permissão de escrita (comentários)."""
-    url = "https://www.googleapis.com/youtube/v3/" + caminho + "?" + urllib.parse.urlencode(params)
-    dados = json.dumps(corpo).encode() if corpo is not None else None
-    req = urllib.request.Request(url, data=dados, method=metodo, headers={
-        "Authorization": f"Bearer {_token_upload()}", **({"Content-Type": "application/json"} if dados else {})})
+def google_escrita(metodo, caminho, params, corpo=None, bruto=None, tipo=None, base="https://www.googleapis.com/youtube/v3/"):
+    """Chamada à YouTube Data API com a permissão de escrita (comentários, vídeos, miniaturas)."""
+    url = base + caminho + "?" + urllib.parse.urlencode(params)
+    dados = bruto if bruto is not None else (json.dumps(corpo).encode() if corpo is not None else None)
+    cab = {"Authorization": f"Bearer {_token_upload()}"}
+    if dados is not None:
+        cab["Content-Type"] = tipo or "application/json"
+    req = urllib.request.Request(url, data=dados, method=metodo, headers=cab)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             txt_ = r.read()
@@ -325,8 +327,26 @@ def google_escrita(metodo, caminho, params, corpo=None):
         except Exception:
             msg = corpo_err[:300]
         if e.code == 403 and "insufficient" in corpo_err.lower():
-            msg = "Falta a permissão de comentários. Rode `python autorizar.py --escrita` (README, seção E)."
+            msg = "Falta a permissão de escrita. Rode `python autorizar.py --escrita` (README, seção E)."
         raise ErroHTTP(502, f"YouTube {e.code}: {msg}")
+
+
+def esquecer_tudo():
+    with _cache_lock:
+        _cache.clear()
+
+
+def _video_resumo(v):
+    sn, st, cd, est = v.get("snippet", {}), v.get("status", {}), v.get("contentDetails", {}), v.get("statistics", {})
+    seg = ferr.segundos_iso(cd.get("duration", ""))
+    th = sn.get("thumbnails", {})
+    mini = (th.get("medium") or th.get("high") or th.get("default") or {}).get("url")
+    return {"id": v["id"], "titulo": sn.get("title", ""), "descricao": sn.get("description", ""), "tags": sn.get("tags", []),
+            "categoria": sn.get("categoryId"), "publicado": sn.get("publishedAt"), "duracao_s": seg, "short": seg <= 180,
+            "visibilidade": st.get("privacyStatus"), "agendado_para": st.get("publishAt"),
+            "processamento": st.get("uploadStatus"), "motivo_falha": st.get("failureReason") or st.get("rejectionReason"),
+            "views": int(est.get("viewCount", 0)), "curtidas": int(est.get("likeCount", 0)), "comentarios": int(est.get("commentCount", 0)),
+            "miniatura": mini}
 
 
 def esquecer_comentarios():
@@ -479,6 +499,8 @@ class Painel(BaseHTTPRequestHandler):
                 return self.avaliacoes(metodo, partes[1:])
             if alvo == "recados":
                 return self.recados(metodo, partes[1:])
+            if alvo == "gerenciar":
+                return self.gerenciar(metodo, partes[1:])
             if alvo == "comentarios":
                 return self.comentarios(metodo, partes[1:])
             if alvo == "agendamentos":
@@ -633,6 +655,72 @@ class Painel(BaseHTTPRequestHandler):
         esquecer_comentarios()
         return self.responder(200, {"ok": True})
 
+    # ---- gerenciador de vídeos (editar, visibilidade, programar, miniatura, excluir)
+    def gerenciar(self, metodo, resto):
+        if metodo == "GET" and not resto:
+            vids = ferr.yt().videos_recentes(200)
+            return self.responder(200, {"itens": [_video_resumo(v) for v in vids], "pode_editar": upload_configurado() and comentarios_configurado()})
+        if not resto or not RE_VIDEO.match(resto[0]):
+            raise ErroHTTP(404, "Não encontrado.")
+        vid = resto[0]
+        if not comentarios_configurado():
+            raise ErroHTTP(503, "Editar e excluir vídeos precisa da permissão de escrita na VPS (README, seção E).")
+        if metodo == "DELETE" and len(resto) == 1:
+            google_escrita("DELETE", "videos", {"id": vid})
+            alterar("agendamentos.json", [], lambda l: [x.update(status="excluido") for x in l if x.get("video_id") == vid])
+            esquecer_tudo()
+            return self.responder(200, {"ok": True})
+        if metodo == "POST" and resto[1:] == ["editar"]:
+            d = self.corpo_json()
+            atual = google_escrita("GET", "videos", {"part": "snippet,status", "id": vid}).get("items") or []
+            if not atual:
+                raise ErroHTTP(404, "Vídeo não encontrado no canal.")
+            sn, st = atual[0]["snippet"], atual[0]["status"]
+            titulo = txt(d.get("titulo"), 100).strip()
+            if not titulo or "<" in titulo or ">" in titulo:
+                raise ErroHTTP(400, "O título não pode ficar vazio nem ter < ou >.")
+            descricao = txt(d.get("descricao"), 5000)
+            if "<" in descricao or ">" in descricao:
+                raise ErroHTTP(400, "A descrição não pode ter < ou >.")
+            tags = [txt(t, 30).strip() for t in (d.get("tags") or []) if str(t).strip()][:30]
+            vis = d.get("visibilidade")
+            if vis not in ("public", "unlisted", "private", "agendado"):
+                raise ErroHTTP(400, "Visibilidade inválida.")
+            novo_sn = {"title": titulo, "description": descricao, "tags": tags, "categoryId": sn.get("categoryId") or "27"}
+            for k in ("defaultLanguage", "defaultAudioLanguage"):
+                if sn.get(k):
+                    novo_sn[k] = sn[k]
+            novo_st = {"privacyStatus": "private" if vis == "agendado" else vis,
+                       "selfDeclaredMadeForKids": st.get("selfDeclaredMadeForKids", False)}
+            for k in ("embeddable", "license", "publicStatsViewable"):
+                if k in st:
+                    novo_st[k] = st[k]
+            if vis == "agendado":
+                try:
+                    quando = dt.datetime.fromisoformat(str(d.get("publicar_em", "")).replace("Z", "+00:00"))
+                except ValueError:
+                    raise ErroHTTP(400, "Data de publicação inválida.")
+                if quando.tzinfo is None or quando < dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=15):
+                    raise ErroHTTP(400, "Escolha uma data pelo menos 15 minutos no futuro.")
+                novo_st["publishAt"] = quando.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            google_escrita("PUT", "videos", {"part": "snippet,status"}, {"id": vid, "snippet": novo_sn, "status": novo_st})
+            esquecer_tudo()
+            return self.responder(200, {"ok": True})
+        if metodo == "POST" and resto[1:] == ["miniatura"]:
+            tipo = self.headers.get("Content-Type", "")
+            tam = int(self.headers.get("Content-Length") or 0)
+            if tipo not in ("image/jpeg", "image/png"):
+                raise ErroHTTP(400, "A miniatura precisa ser JPG ou PNG.")
+            if not 0 < tam <= 2 * 1024 * 1024:
+                raise ErroHTTP(413, "A miniatura precisa ter até 2 MB.")
+            img = self.rfile.read(tam)
+            if not (img[:3] == b"\xff\xd8\xff" or img[:8] == b"\x89PNG\r\n\x1a\n"):
+                raise ErroHTTP(400, "Esse arquivo não é uma imagem JPG ou PNG.")
+            google_escrita("POST", "thumbnails/set", {"videoId": vid}, bruto=img, tipo=tipo, base="https://www.googleapis.com/upload/youtube/v3/")
+            esquecer_tudo()
+            return self.responder(200, {"ok": True})
+        raise ErroHTTP(404, "Não encontrado.")
+
     # ---- agendador
     def agendamentos(self, metodo, resto, q):
         if metodo == "GET" and not resto:
@@ -690,7 +778,7 @@ class Painel(BaseHTTPRequestHandler):
             return self.responder(200, {"ok": True, "id": item["id"]})
         if metodo == "DELETE" and len(resto) == 1 and RE_ID.match(resto[0]):
             id_ = resto[0]
-            alterar("agendamentos.json", [], lambda l: l.__setitem__(slice(None), [x for x in l if not (x["id"] == id_ and x["status"] in ("erro", "agendado", "enviado"))]))
+            alterar("agendamentos.json", [], lambda l: l.__setitem__(slice(None), [x for x in l if not (x["id"] == id_ and x["status"] in ("erro", "agendado", "enviado", "excluido"))]))
             return self.responder(200, {"ok": True})
         raise ErroHTTP(404, "Não encontrado.")
 

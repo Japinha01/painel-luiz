@@ -113,7 +113,7 @@ function loadAll(fresh){
 // ---------- abas ----------
 const SECOES = [
   {id:"numeros", label:"Números", abas:[["geral","Visão geral"],["videos","Vídeos",1],["audiencia","Audiência",1],["retencao","Retenção",1]]},
-  {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["agendar","Agendados"],["upload","Enviar vídeo"]]},
+  {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["gerenciar","Meus vídeos"],["agendar","Agendados"],["upload","Enviar vídeo"]]},
   {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"]]},
   {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
 ];
@@ -906,7 +906,7 @@ function renderProgramados(box, max){
     box.appendChild(r);
   }
 }
-const AG_STATUS = {recebendo:["recebendo","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"]};
+const AG_STATUS = {recebendo:["recebendo","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"], excluido:["excluído","neutral"]};
 async function loadAgenda(){
   try{ const j = await api("/api/agendamentos"); agItems = j.itens || []; agConf = !!j.configurado; }catch(e){ agConf = false; }
   if (S.tab === "agendar" || S.tab === "upload") renderAgenda();
@@ -928,7 +928,26 @@ function renderAgenda(){
     const quando = x.publicar_em ? "publica em " + new Date(x.publicar_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}) : "sem data";
     it.appendChild(el("span","explain", quando + " · " + (x.arquivo || "vídeo") + " · enviado por " + (x.autor || "?")));
     if (x.erro) it.appendChild(el("span","explain", x.erro));
-    if (x.video_id && safeId(x.video_id)){ const a = el("a", null, "Abrir no YouTube Studio"); a.href = "https://studio.youtube.com/video/" + x.video_id + "/edit"; a.target = "_blank"; a.rel = "noopener"; it.appendChild(a); }
+    const acts = el("div","acts");
+    if (x.video_id && safeId(x.video_id) && x.status !== "excluido"){
+      const a = el("a","btn sm","Abrir no Studio"); a.href = "https://studio.youtube.com/video/" + x.video_id + "/edit"; a.target = "_blank"; a.rel = "noopener"; acts.appendChild(a);
+      const ed = el("button","btn sm","Editar"); ed.type = "button"; ed.onclick = () => { gvSel = x.video_id; $("gvDetail").dataset.id = ""; irPara("gerenciar"); };
+      acts.appendChild(ed);
+      const del = el("button","btn sm perigo","Excluir do YouTube"); del.type = "button";
+      del.onclick = async () => {
+        if (!del.classList.contains("armado")){ del.classList.add("armado"); del.textContent = "Confirmar exclusão"; return; }
+        del.disabled = true;
+        try{ await api("/api/gerenciar/" + x.video_id, {method:"DELETE"}); toast("Vídeo excluído do YouTube."); loadAgenda(); loadGerenciar(); loadProgramados(true); }
+        catch(e){ toast(errCopy(e)); del.disabled = false; }
+      };
+      acts.appendChild(del);
+    }
+    if (["erro","excluido","agendado","enviado"].includes(x.status)){
+      const tira = el("button","btn sm","Tirar da lista"); tira.type = "button";
+      tira.onclick = async () => { try{ await api("/api/agendamentos/" + x.id, {method:"DELETE"}); loadAgenda(); }catch(e){ toast(errCopy(e)); } };
+      acts.appendChild(tira);
+    }
+    if (acts.childNodes.length) it.appendChild(acts);
     box.appendChild(it);
   }
 }
@@ -1254,6 +1273,150 @@ document.querySelectorAll("label.drop").forEach(lb => {
   inp.form && inp.form.addEventListener("reset", () => setTimeout(mostrar, 0));
 });
 
+
+// ---------- MEUS VÍDEOS (gerenciador) ----------
+let gv = null, gvErr = null, gvSel = null, gvPode = false, gvDelArm = null;
+const VIS = {public:["Público",""], unlisted:["Não listado","neutral"], private:["Privado","neutral"]};
+const gvProgramado = (v) => v.visibilidade === "private" && v.agendado_para && new Date(v.agendado_para) > new Date();
+function gvSituacao(v){
+  if (v.processamento === "failed" || v.processamento === "rejected") return ["Com problema","bad"];
+  if (gvProgramado(v)) return ["Programado " + new Date(v.agendado_para).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}),"warn"];
+  return VIS[v.visibilidade] || [v.visibilidade || "?","neutral"];
+}
+async function loadGerenciar(){
+  try{ const j = await api("/api/gerenciar"); gv = j.itens || []; gvPode = !!j.pode_editar; gvErr = null; }
+  catch(e){ gvErr = e; }
+  if (S.tab === "gerenciar") renderGerenciar();
+}
+function gvFiltrados(){
+  const q = $("gvBusca").value.trim().toLowerCase(), f = $("gvFiltro").value;
+  return (gv || []).filter(v => {
+    if (q && !v.titulo.toLowerCase().includes(q)) return false;
+    if (!f) return true;
+    if (f === "agendado") return gvProgramado(v);
+    if (f === "falha") return v.processamento === "failed" || v.processamento === "rejected";
+    if (f === "private") return v.visibilidade === "private" && !gvProgramado(v);
+    return v.visibilidade === f;
+  });
+}
+function renderGerenciar(){
+  const list = $("gvList");
+  if (gvErr){ list.textContent = ""; list.appendChild(el("div","empty", errCopy(gvErr))); return; }
+  if (gv === null){ list.innerHTML = '<div class="empty">Carregando vídeos…</div>'; return; }
+  const cont = (pred) => gv.filter(pred).length;
+  $("gvResumo").textContent = gv.length + " vídeos · " + cont(v => v.visibilidade === "public") + " públicos · " + cont(gvProgramado) + " programados" +
+    (gvPode ? "" : " · para editar e excluir daqui, falta a permissão de escrita (README, seção E)");
+  const itens = gvFiltrados(); list.textContent = "";
+  if (!itens.length) list.appendChild(el("div","empty","Nenhum vídeo neste filtro."));
+  for (const v of itens){
+    const b = el("button","cm-item gv-item"); b.type = "button"; b.setAttribute("aria-current", String(gvSel === v.id));
+    const im = document.createElement("img"); im.alt = ""; im.loading = "lazy"; if (typeof v.miniatura === "string" && v.miniatura.startsWith("https://")) im.src = v.miniatura;
+    const meta = el("div","gv-meta");
+    const [rot, kind] = gvSituacao(v);
+    const linha = el("div","acts"); linha.append(el("span","chip " + kind, rot), el("span","chip neutral", v.short ? "Short" : "Longo"));
+    meta.append(el("strong", null, v.titulo), linha, el("span","explain", fmt.format(v.views) + " views · " + fmt.format(v.comentarios) + " coment. · " + (v.publicado ? new Date(v.publicado).toLocaleDateString("pt-BR") : "")));
+    b.append(im, meta);
+    b.onclick = () => { gvSel = v.id; gvDelArm = null; $("gvDetail").dataset.id = ""; renderGerenciar(); };
+    list.appendChild(b);
+  }
+  renderGvDetalhe();
+}
+function campo(rotulo, controle, contador){
+  const w = el("label","field"); w.append(el("span","eyebrow", rotulo), controle);
+  if (contador){ const c = el("span","gv-cont"); const at = () => { c.textContent = controle.value.length + "/" + contador; }; controle.addEventListener("input", at); at(); w.appendChild(c); }
+  return w;
+}
+function localInput(iso){ const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,16); }
+function renderGvDetalhe(){
+  const box = $("gvDetail");
+  const v = (gv || []).find(x => x.id === gvSel);
+  if (!v){ box.className = "card cm-detail vazio"; box.dataset.id = ""; box.innerHTML = '<div class="empty">Escolha um vídeo para editar.</div>'; return; }
+  if (box.dataset.id === v.id) return; // já está aberto: não apaga o que está sendo digitado
+  box.dataset.id = v.id;
+  box.className = "card cm-detail"; box.textContent = "";
+  const top = el("div","row"); top.append(el("span","eyebrow","Editar vídeo"));
+  const fechar = el("button","btn sm cm-close","Fechar"); fechar.type = "button"; fechar.onclick = () => { gvSel = null; renderGerenciar(); };
+  top.appendChild(fechar); box.appendChild(top);
+  const id = safeId(v.id);
+  const cab = el("div","cm-video");
+  const im = document.createElement("img"); im.className = "gv-mini"; im.alt = ""; if (typeof v.miniatura === "string" && v.miniatura.startsWith("https://")) im.src = v.miniatura;
+  const info = el("div"); info.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0";
+  const [rot, kind] = gvSituacao(v);
+  const chipS = el("div","acts"); chipS.appendChild(el("span","chip " + kind, rot));
+  info.append(chipS, el("span","explain", (v.short ? "Short" : "Vídeo longo") + " · " + v.duracao_s + "s · " + fmt.format(v.views) + " views · " + fmt.format(v.curtidas) + " curtidas"));
+  if (v.motivo_falha) info.appendChild(el("span","explain","Problema informado pelo YouTube: " + v.motivo_falha));
+  if (id){
+    const links = el("div","acts");
+    const a1 = el("a","btn sm","Ver no YouTube"); a1.href = "https://www.youtube.com/watch?v=" + id; a1.target = "_blank"; a1.rel = "noopener";
+    const a2 = el("a","btn sm","Studio"); a2.href = "https://studio.youtube.com/video/" + id + "/edit"; a2.target = "_blank"; a2.rel = "noopener";
+    links.append(a1, a2); info.appendChild(links);
+  }
+  cab.append(im, info); box.appendChild(cab);
+
+  const form = el("form","gv-form");
+  const tTitulo = document.createElement("input"); tTitulo.type = "text"; tTitulo.maxLength = 100; tTitulo.value = v.titulo; tTitulo.required = true;
+  const tDesc = document.createElement("textarea"); tDesc.rows = 6; tDesc.maxLength = 5000; tDesc.value = v.descricao || "";
+  const tTags = document.createElement("input"); tTags.type = "text"; tTags.value = (v.tags || []).join(", "); tTags.placeholder = "separadas por vírgula";
+  const sVis = document.createElement("select");
+  const ag = gvProgramado(v);
+  [["public","Público"],["unlisted","Não listado"],["private","Privado"],["agendado","Programar publicação"]].forEach(([val, r]) => { const o = el("option", null, r); o.value = val; sVis.appendChild(o); });
+  sVis.value = ag ? "agendado" : (v.visibilidade || "private");
+  const tQuando = document.createElement("input"); tQuando.type = "datetime-local"; if (ag) tQuando.value = localInput(v.agendado_para);
+  const cQuando = campo("Publicar em (horário de Brasília)", tQuando);
+  const mostraQuando = () => { cQuando.hidden = sVis.value !== "agendado"; };
+  sVis.onchange = mostraQuando; mostraQuando();
+  form.append(campo("Título", tTitulo, 100), campo("Descrição", tDesc, 5000), campo("Tags", tTags), campo("Visibilidade", sVis), cQuando);
+  if (v.visibilidade !== "private") form.appendChild(el("p","explain","Para programar, o vídeo precisa estar privado e ainda não ter ido ao ar. Um vídeo que já foi publicado não pode ser programado de novo."));
+  const st = el("span","explain");
+  const salvar = el("button","btn primary","Salvar alterações"); salvar.type = "submit"; salvar.disabled = !gvPode;
+  const linhaS = el("div","row"); linhaS.append(st, salvar); form.appendChild(linhaS);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const corpo = {titulo: tTitulo.value.trim(), descricao: tDesc.value, tags: tTags.value.split(",").map(x => x.trim()).filter(Boolean), visibilidade: sVis.value};
+    if (sVis.value === "agendado"){
+      if (!tQuando.value){ st.textContent = "Escolha a data e a hora."; return; }
+      corpo.publicar_em = new Date(tQuando.value).toISOString();
+    }
+    salvar.disabled = true; st.textContent = "Salvando no YouTube…";
+    try{ await api("/api/gerenciar/" + v.id + "/editar", {method:"POST", json:corpo}); toast("Vídeo atualizado."); box.dataset.id = ""; await loadGerenciar(); loadProgramados(true); }
+    catch(err){ st.textContent = errCopy(err); salvar.disabled = false; }
+  });
+  box.appendChild(form);
+
+  // miniatura
+  const mini = el("div","field"); mini.appendChild(el("span","eyebrow","Miniatura"));
+  const lb = el("label","drop"); const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/jpeg,image/png"; inp.className = "drop-in";
+  const tx = el("span","drop-tx"); tx.append(el("strong", null, "Trocar miniatura"), el("span", null, "JPG ou PNG até 2 MB · ideal 1280×720"));
+  lb.append(inp, el("span","drop-ic","🖼"), tx); mini.appendChild(lb);
+  const stM = el("span","explain"); mini.appendChild(stM);
+  inp.onchange = async () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    if (!/^image\/(jpeg|png)$/.test(f.type) || f.size > 2*1024*1024){ stM.textContent = "Use um JPG ou PNG de até 2 MB."; return; }
+    if (!gvPode){ stM.textContent = "Falta a permissão de escrita (README, seção E)."; return; }
+    stM.textContent = "Enviando miniatura…";
+    try{
+      await api("/api/gerenciar/" + v.id + "/miniatura", {method:"POST", body:f, headers:{"Content-Type": f.type}});
+      stM.textContent = "Miniatura trocada. O YouTube pode levar alguns minutos para mostrar a nova."; loadGerenciar();
+    }catch(err){ stM.textContent = errCopy(err) + (/verif|forbidden|403/i.test(err.message || "") ? " Miniatura personalizada exige o canal verificado por telefone no YouTube." : ""); }
+  };
+  box.appendChild(mini);
+
+  // excluir
+  const per = el("div","gv-perigo");
+  const del = el("button","btn perigo","Excluir vídeo"); del.type = "button"; del.disabled = !gvPode;
+  const aviso = el("span","explain","Some do canal para sempre.");
+  del.onclick = async () => {
+    if (gvDelArm !== v.id){ gvDelArm = v.id; del.textContent = "Confirmar: excluir para sempre"; del.classList.add("armado"); aviso.textContent = "Não tem volta: views, comentários e o link somem."; return; }
+    gvDelArm = null; del.disabled = true;
+    try{ await api("/api/gerenciar/" + v.id, {method:"DELETE"}); toast("Vídeo excluído."); gvSel = null; await loadGerenciar(); loadProgramados(true); loadAgenda(); }
+    catch(err){ toast(errCopy(err)); del.disabled = false; }
+  };
+  per.append(del, aviso);
+  box.appendChild(per);
+}
+$("gvBusca").addEventListener("input", () => renderGerenciar());
+$("gvFiltro").addEventListener("change", () => renderGerenciar());
+
 // ---------- render principal ----------
 function render(){
   renderTabs(); renderBanner(); setUpdated();
@@ -1265,7 +1428,8 @@ function render(){
   if (S.tab === "antes") renderHistory();
   if (S.tab === "recados"){ rcUnread = false; rcSeen = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : rcSeen; renderRecados(); }
   if (S.tab === "agendar" || S.tab === "upload") renderAgenda();
-  if (S.tab === "comentarios" && !document.querySelector(".cm-detail textarea:focus")) renderComentarios();
+  if (S.tab === "comentarios" && !document.querySelector("#cmDetail textarea:focus")) renderComentarios();
+  if (S.tab === "gerenciar") renderGerenciar();
 }
 
 // ---------- eventos ----------
@@ -1273,7 +1437,7 @@ $("modeSimple").onclick = () => { S.mode = "simples"; store.set("bc.mode","simpl
 $("modeDetail").onclick = () => { S.mode = "detalhado"; store.set("bc.mode","detalhado"); render(); };
 $("period").value = String(S.days);
 $("period").onchange = (e) => { S.days = Number(e.target.value) || 28; store.set("bc.days", String(S.days)); retCache = {}; retSel = null; loadAll(false); };
-$("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(true); loadComentarios(true); };
+$("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(true); loadComentarios(true); loadGerenciar(); };
 $("retVideo").onchange = (e) => { retSel = e.target.value; loadRet(retSel); };
 $("ansSimple").onclick = () => { S.ans = "simples"; $("ansSimple").setAttribute("aria-pressed","true"); $("ansDetail").setAttribute("aria-pressed","false"); };
 $("ansDetail").onclick = () => { S.ans = "detalhado"; $("ansSimple").setAttribute("aria-pressed","false"); $("ansDetail").setAttribute("aria-pressed","true"); };
@@ -1298,7 +1462,7 @@ function start(me){
   $("who").textContent = me.nome; podeComentar = !!me.comentarios;
   if (started){ loadAll(false); return; }
   started = true;
-  loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false);
+  loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false); loadGerenciar();
   setInterval(() => { if (!document.hidden) loadRecados(); }, 15000);
   setInterval(() => { if (!document.hidden && S.tab === "comentarios") loadComentarios(false); }, 60000);
 }

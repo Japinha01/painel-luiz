@@ -85,7 +85,7 @@ O site não chama o Claude por conta própria. Cada análise tem dois botões:
 
 Na aba **Antes de postar**: o site monta o pedido de avaliação (com o histórico de acertos e erros) e uma imagem com quadros do vídeo; você cola no Claude, anexa a imagem e traz a resposta de volta para o site. Uns 9 dias depois da publicação, o próprio servidor mede os números reais e compara com o previsto.
 
-## E. Permissão de escrita: agendador de upload e responder/apagar comentários (opcional)
+## E. Permissão de escrita: enviar, editar e excluir vídeos; responder e moderar comentários (opcional)
 
 Ver os vídeos programados já funciona com a autorização de leitura. A aba Comentários (até para só ler), responder ou apagar comentários e enviar vídeos ficam desligados até você fazer isto — o Google exige a permissão de comentários até para listar:
 
