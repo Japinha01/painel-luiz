@@ -16,6 +16,9 @@
 #   bash clientes.sh contato <apelido> "<e-mail ou WhatsApp>"         contato que aparece para o cliente
 #   bash clientes.sh contato-padrao "<e-mail ou WhatsApp>"            contato dos clientes novos e dos que estão sem contato
 #   bash clientes.sh adm-instalar <dominio>                           instala o painel ADM (site para fazer tudo isso)
+#   bash clientes.sh migrar-ultra [apelido]                           passa o painel antigo do Ultra (/opt/youtube-mcp) a ser um cliente
+#                                                                     (padrão: ultra), com cortesia; mesmo site, senha, dados e conector
+#   bash clientes.sh desfazer-migracao [apelido]                      volta o Ultra para o painel antigo (se algo der errado)
 #   (o painel ADM usa também: json, opinioes-json, info, google-web)
 #
 # <apelido>: letras minúsculas, números e hífen (ex.: contabil-silva). <dominio>: ex.: silva.seudominio.com.br
@@ -448,6 +451,86 @@ for o in json.load(open(sys.argv[1])):
         print("   " + o["texto"].replace("\n", "\n   "))
 PY
   done
+  ;;
+migrar-ultra)
+  # O painel original do Ultra vira um cliente igual aos outros. Mantém o mesmo domínio, o mesmo caminho
+  # secreto do conector (MCP_SEGREDO), a senha comum, a chave dos cookies (ninguém precisa entrar de novo),
+  # os tokens do Google e toda a pasta dados/ (usuários, recados, avaliações, envios).
+  # A pasta antiga /opt/youtube-mcp fica guardada como cópia de segurança.
+  AP=${2:-ultra}; ANT=/opt/youtube-mcp
+  validar_apelido "$AP"
+  [[ -f $ANT/.env ]] || { echo "Não achei $ANT/.env: o painel antigo não está instalado nesta VPS."; exit 1; }
+  [[ ! -f $ANT/MIGRADO ]] || { echo "O Ultra já foi migrado para o cliente '$(cat $ANT/MIGRADO)'."; exit 1; }
+  [[ ! -d $BASE/$AP ]] || { echo "Já existe um cliente '$AP'. Escolha outro apelido: bash clientes.sh migrar-ultra <apelido>"; exit 1; }
+  DOM=$(grep '^MCP_HOST_PUBLICO=' $ANT/.env | cut -d= -f2-)
+  [[ -n "$DOM" ]] || { echo "O .env antigo não tem MCP_HOST_PUBLICO."; exit 1; }
+  echo "==> Migrando o painel do Ultra ($DOM) para o cliente '$AP'"
+  mkdir -p $BASE; chmod 711 $BASE
+  garantir_venv
+  garantir_unidades
+  id "cl-$AP" &>/dev/null || useradd --system --home "$BASE/$AP" --shell /usr/sbin/nologin "cl-$AP"
+  mkdir -p "$BASE/$AP"
+  copiar_codigo "$BASE/$AP"
+  echo "  parando o painel antigo (o site fica fora do ar por alguns segundos)"
+  systemctl stop youtube-mcp youtube-painel
+  rm -rf "$BASE/$AP/dados"; cp -a $ANT/dados "$BASE/$AP/dados"
+  P1=$(proxima_porta); P2=$((P1 + 1))
+  while grep -qs "^PORT=$P2\$\|^PAINEL_PORTA=$P2\$" $BASE/*/.env $ANT/.env; do P2=$((P2 + 1)); done
+  umask 077
+  cp $ANT/.env "$BASE/$AP/.env"
+  E="$BASE/$AP/.env"
+  def_env "$E" PORT "$P1"
+  def_env "$E" PAINEL_PORTA "$P2"
+  def_env "$E" PAINEL_DADOS "$BASE/$AP/dados"
+  def_env "$E" PAINEL_TESTE_ATE ""
+  def_env "$E" PAINEL_CORTESIA 1
+  grep -q '^PAINEL_NOME=' "$E" || def_env "$E" PAINEL_NOME "Central Ultra"
+  grep -q '^PAINEL_CONTATO=' "$E" || [[ ! -f $BASE/contato-padrao ]] || def_env "$E" PAINEL_CONTATO "$(cat $BASE/contato-padrao)"
+  umask 022
+  chown -R "cl-$AP:cl-$AP" "$BASE/$AP"; chmod 700 "$BASE/$AP"; chmod 600 "$E"
+  ligar "$AP"
+  sleep 3
+  if ! systemctl is-active --quiet "central-painel@$AP" || ! systemctl is-active --quiet "central-mcp@$AP"; then
+    echo "O cliente novo não subiu. Voltando para o painel antigo."
+    systemctl disable --now "central-mcp@$AP" "central-painel@$AP" >/dev/null 2>&1 || true
+    systemctl start youtube-mcp youtube-painel
+    echo "Veja o erro: journalctl -u central-painel@$AP -n 50"; exit 1
+  fi
+  systemctl disable youtube-mcp youtube-painel >/dev/null 2>&1 || true
+  rm -f /etc/nginx/sites-enabled/youtube-mcp
+  nginx_cliente "$AP" "$DOM"
+  echo "$AP" > $ANT/MIGRADO
+  # o backup diário não precisa mais guardar a pasta antiga
+  [[ ! -f /usr/local/sbin/backup-painel.sh ]] || sed -i 's|^tar -czf "$DEST/dados-$DIA.tar.gz".*-C /opt/youtube-mcp dados$|[[ -f /opt/youtube-mcp/MIGRADO ]] \|\| &|' /usr/local/sbin/backup-painel.sh
+  SEG=$(grep '^MCP_SEGREDO=' "$E" | cut -d= -f2-)
+  COD=$(curl -s -o /dev/null -w '%{http_code}' "https://$DOM/" || true)
+  echo
+  echo "================================================================"
+  echo " Ultra migrado para o cliente '$AP' (cortesia, sem prazo)."
+  echo " Site:            https://$DOM/   (respondeu $COD)"
+  echo " Senha, usuários, recados e avaliações: os mesmos de antes."
+  echo " Conector Claude: o mesmo de antes (https://$DOM/$SEG/mcp)."
+  echo " A pasta antiga $ANT ficou guardada. Se algo der errado:"
+  echo "   bash clientes.sh desfazer-migracao $AP"
+  echo "================================================================"
+  ;;
+desfazer-migracao)
+  AP=${2:-ultra}; ANT=/opt/youtube-mcp
+  validar_apelido "$AP"
+  [[ -f $ANT/MIGRADO && -d $BASE/$AP ]] || { echo "Não há migração do Ultra para '$AP' para desfazer."; exit 1; }
+  DOM=$(grep '^MCP_HOST_PUBLICO=' "$BASE/$AP/.env" | cut -d= -f2-)
+  systemctl disable --now "central-mcp@$AP" "central-painel@$AP" >/dev/null
+  # o que mudou no cliente depois da migração volta para a pasta antiga
+  rm -rf $ANT/dados; cp -a "$BASE/$AP/dados" $ANT/dados
+  chown -R ytmcp:ytmcp $ANT
+  rm -f /etc/nginx/sites-enabled/central-$AP
+  ln -sf /etc/nginx/sites-available/youtube-mcp /etc/nginx/sites-enabled/youtube-mcp
+  nginx -t -q && systemctl reload nginx
+  certbot install --nginx --cert-name "$DOM" -n --redirect -q || true
+  systemctl enable --now youtube-mcp youtube-painel >/dev/null
+  rm -f $ANT/MIGRADO
+  mv "$BASE/$AP" "$BASE/.desfeito-$AP-$(date +%Y%m%d%H%M)"
+  echo "Ultra de volta no painel antigo (https://$DOM/). A cópia do cliente ficou em $BASE/.desfeito-$AP-*."
   ;;
 atualizar)
   [[ -d $BASE ]] || exit 0

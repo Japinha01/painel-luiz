@@ -14,6 +14,15 @@ fi
 cd "$(dirname "$0")"
 for f in comum.py servidor.py painel_servidor.py cidades_br.json requirements.txt painel/index.html painel/app.js painel/mapa_brasil.js; do [[ -f $f ]] || { echo "Falta $f nesta pasta."; exit 1; }; done
 
+# Depois de "clientes.sh migrar-ultra", o Ultra é um cliente em /opt/central: não reinstala o painel antigo,
+# só atualiza os clientes (o atalho atualizar-painel continua funcionando igual).
+if [[ -f /opt/youtube-mcp/MIGRADO ]]; then
+  echo "==> O painel do Ultra agora é o cliente '$(cat /opt/youtube-mcp/MIGRADO)'. Atualizando os painéis dos clientes."
+  bash ./clientes.sh atualizar
+  echo "Pronto: https://$DOMINIO/"
+  exit 0
+fi
+
 APP=/opt/youtube-mcp
 PORTA=8811
 PORTA_PAINEL=8812
@@ -144,7 +153,7 @@ cat > /usr/local/sbin/backup-painel.sh <<'EOF'
 set -u
 DEST=/var/backups/youtube-painel
 DIA=$(date +%F)
-tar -czf "$DEST/dados-$DIA.tar.gz" --exclude=envios --exclude=envios-mcp -C /opt/youtube-mcp dados
+[[ -f /opt/youtube-mcp/MIGRADO ]] || tar -czf "$DEST/dados-$DIA.tar.gz" --exclude=envios --exclude=envios-mcp -C /opt/youtube-mcp dados
 for d in /opt/central/*/dados; do
   [[ -d $d ]] || continue
   ap=$(basename "$(dirname "$d")")
