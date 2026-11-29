@@ -1502,13 +1502,116 @@ function criarTags(guarda){
 }
 criarTags($("agTags"));
 
+
+// ---------- retenção: comparar vários vídeos + média do canal ----------
+const CORES_RET = ["var(--accent)","var(--chart2)","var(--amber)","var(--bad)","#9b7bd8","#d07bb0"];
+let retModo = "um", retCmpSel = null, retMedia = true;
+function setRetModo(m){
+  retModo = m; $("retModoUm").setAttribute("aria-pressed", String(m === "um")); $("retModoCmp").setAttribute("aria-pressed", String(m === "cmp"));
+  $("retUm").hidden = m !== "um"; $("retCmp").hidden = m !== "cmp";
+  if (m === "cmp") renderCmp(); else fillRetSelect();
+}
+$("retModoUm").onclick = () => setRetModo("um");
+$("retModoCmp").onclick = () => setRetModo("cmp");
+const curvaPts = (p) => asArr(p && p.pontos).map(q => ({x: n(q.elapsedVideoTimeRatio), a: n(q.audienceWatchRatio)}));
+function valorEm(pts, r){ if (!pts.length) return null; let b = pts[0]; for (const q of pts) if (Math.abs(q.x - r) < Math.abs(b.x - r)) b = q; return b.a; }
+let cmpGen = 0;
+async function renderCmp(){
+  const vids = videosMerged().filter(v => v.views >= 10).sort((a,b) => b.views - a.views).slice(0, 12);
+  if (retCmpSel === null) retCmpSel = vids.slice(0, 3).map(v => v.id);
+  retCmpSel = retCmpSel.filter(id => vids.some(v => v.id === id));
+  // botões de escolha
+  const box = $("retEscolha"); box.textContent = "";
+  const bm = el("button"); bm.type = "button"; bm.setAttribute("aria-pressed", String(retMedia));
+  const dm = el("span","ret-dot"); dm.style.background = retMedia ? "var(--ink)" : "var(--line)"; bm.append(dm, el("span", null, "Média do canal"));
+  bm.onclick = () => { retMedia = !retMedia; renderCmp(); }; box.appendChild(bm);
+  vids.forEach(v => {
+    const i = retCmpSel.indexOf(v.id), on = i >= 0;
+    const b = el("button"); b.type = "button"; b.setAttribute("aria-pressed", String(on)); b.title = v.titulo;
+    const d = el("span","ret-dot"); if (on) d.style.background = CORES_RET[i % CORES_RET.length]; b.style.color = on ? CORES_RET[i % CORES_RET.length] : "";
+    b.append(d, el("span", null, v.titulo));
+    b.onclick = () => {
+      if (on) retCmpSel = retCmpSel.filter(x => x !== v.id);
+      else if (retCmpSel.length >= 6){ toast("Dá para comparar até 6 vídeos por vez."); return; }
+      else retCmpSel.push(v.id);
+      renderCmp();
+    };
+    box.appendChild(b);
+  });
+  if (!vids.length){ $("chartCmp").innerHTML = '<div class="empty">Ainda não há vídeos com views suficientes no período.</div>'; return; }
+  // busca as curvas (as escolhidas e, para a média, as dos vídeos da lista)
+  const gen = ++cmpGen;
+  const precisa = [...new Set([...retCmpSel, ...(retMedia ? vids.map(v => v.id) : [])])];
+  if (precisa.some(id => !retCache[id])) $("chartCmp").innerHTML = '<div class="empty">Carregando curvas…</div>';
+  await Promise.all(precisa.map(id => getRetention(id).catch(() => null)));
+  if (gen !== cmpGen || retModo !== "cmp") return;
+  const series = [];
+  if (retMedia){
+    const curvas = vids.map(v => ({pts: curvaPts(retCache[v.id]), peso: v.views})).filter(c => c.pts.length);
+    if (curvas.length){
+      const pts = [];
+      for (let r = 0; r <= 1.0001; r += 0.02){
+        let soma = 0, peso = 0;
+        for (const c of curvas){ const val = valorEm(c.pts, r); if (val != null){ soma += val * c.peso; peso += c.peso; } }
+        if (peso) pts.push({x: r, a: soma / peso});
+      }
+      series.push({nome: "Média do canal (" + curvas.length + " vídeos, ponderada por views)", cor: "var(--ink)", pts, media: true});
+    }
+  }
+  retCmpSel.forEach((id, i) => { const v = vids.find(x => x.id === id), pts = curvaPts(retCache[id]); if (v && pts.length) series.push({nome: v.titulo, cor: CORES_RET[i % CORES_RET.length], pts}); });
+  multiLineChart($("chartCmp"), series);
+  const leg = $("retLeg"); leg.textContent = "";
+  series.forEach(s => { const sp = el("span"); const i = el("i", s.media ? "media" : null); if (!s.media) i.style.background = s.cor; sp.append(i, document.createTextNode(s.nome)); leg.appendChild(sp); });
+  // resumo em palavras
+  const vs = series.filter(s => !s.media);
+  if (vs.length){
+    const fim = vs.map(s => ({nome: s.nome, meio: valorEm(s.pts, 0.5), fim: valorEm(s.pts, 1), tres: valorEm(s.pts, 0.1)}));
+    const melhor = [...fim].sort((a,b) => b.fim - a.fim)[0], pior = [...fim].sort((a,b) => a.tres - b.tres)[0];
+    const med = series.find(s => s.media);
+    $("cmpNote").textContent = "Quem mais segura até o fim: “" + melhor.nome + "” (" + Math.round(melhor.fim*100) + "% chegam ao final). " +
+      (fim.length > 1 ? "Quem mais perde no começo: “" + pior.nome + "” (" + Math.round(pior.tres*100) + "% ainda assistindo aos 10% do vídeo). " : "") +
+      (med ? "Na média do canal, " + Math.round(valorEm(med.pts, 0.5)*100) + "% chegam na metade e " + Math.round(valorEm(med.pts, 1)*100) + "% no fim." : "");
+  } else $("cmpNote").textContent = "Escolha vídeos acima para comparar.";
+}
+function multiLineChart(elm, series){
+  const W = Math.max(260, elm.clientWidth || 600), H = 260, L = 40, R = 10, T = 12, B = 26;
+  if (!series.length){ elm.innerHTML = '<div class="empty">Escolha vídeos para comparar.</div>'; return; }
+  const iw = W-L-R, ih = H-T-B;
+  const maxY = Math.max(1, ...series.flatMap(s => s.pts.map(p => p.a)));
+  const X = (r) => L + r*iw, Y = (v) => T + ih - (v/maxY)*ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Comparação de retenção">`;
+  for (const t of [0, 0.25, 0.5, 0.75, 1]){ s += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(t)+3}" text-anchor="end">${t*100}%</text>`; }
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) s += `<text x="${X(t)}" y="${H-8}" text-anchor="middle">${t*100}%</text>`;
+  for (const se of series){
+    const d = se.pts.map((p,i) => (i?"L":"M") + X(p.x).toFixed(1) + " " + Y(p.a).toFixed(1)).join(" ");
+    s += `<path d="${d}" fill="none" stroke="${se.cor}" stroke-width="${se.media ? 2.5 : 2}" ${se.media ? 'stroke-dasharray="6 4" opacity=".85"' : ""}/>`;
+  }
+  s += `<line class="cur" x1="0" x2="0" y1="${T}" y2="${T+ih}" stroke="var(--muted)" stroke-dasharray="2 3" visibility="hidden"/></svg><div class="tip" hidden></div>`;
+  elm.innerHTML = s;
+  const svg = elm.querySelector("svg"), tip = elm.querySelector(".tip"), cur = svg.querySelector(".cur");
+  svg.addEventListener("mousemove", (ev) => {
+    const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * (W / r.width);
+    const rx = Math.min(1, Math.max(0, (px - L)/iw));
+    cur.setAttribute("x1", X(rx)); cur.setAttribute("x2", X(rx)); cur.setAttribute("visibility","visible");
+    tip.textContent = Math.round(rx*100) + "% do vídeo · " + series.map(se => (se.media ? "média" : se.nome.slice(0, 22)) + ": " + Math.round(valorEm(se.pts, rx)*100) + "%").join(" · ");
+    tip.hidden = false; tip.style.whiteSpace = "normal"; tip.style.maxWidth = "320px";
+    tip.style.left = Math.min(Math.max(X(rx)*(r.width/W), 160), r.width-160) + "px"; tip.style.top = "84px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.hidden = true; cur.setAttribute("visibility","hidden"); });
+}
+$("cmpAsk").onclick = () => {
+  const nomes = retCmpSel.map(id => (videosMerged().find(v => v.id === id) || {}).titulo).filter(Boolean);
+  if (!nomes.length){ toast("Escolha pelo menos um vídeo."); return; }
+  abrirClaude("Compare a retenção destes vídeos usando a ferramenta curva_retencao: " + nomes.map(t => "“" + t + "”").join(", ") + ". Onde cada um perde o público, o que os que seguram melhor têm em comum (gancho, ritmo, duração) e o que mudar nos próximos.", S.mode === "detalhado" ? "detalhado" : "simples");
+};
+
 // ---------- render principal ----------
 function render(){
   renderTabs(); renderBanner(); setUpdated();
   if (S.tab === "geral"){ renderGeral(); $("nextCard").hidden = !(prog && prog.length); if (prog && prog.length) renderProgramados($("nextList"), 3); }
   if (S.tab === "videos") renderVideos();
   if (S.tab === "audiencia") renderAudiencia();
-  if (S.tab === "retencao") fillRetSelect();
+  if (S.tab === "retencao"){ if (retModo === "cmp") renderCmp(); else fillRetSelect(); }
   if (S.tab === "recs") renderRecs();
   if (S.tab === "antes") renderHistory();
   if (S.tab === "recados"){ rcUnread = false; rcSeen = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : rcSeen; renderRecados(); }

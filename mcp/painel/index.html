@@ -272,6 +272,15 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 .tags input{flex:1 1 120px;min-width:100px;border:0!important;background:transparent!important;color:var(--ink);font:inherit;outline:none;padding:4px 2px!important}
 .tags-info{font-size:.78rem;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
 .tags-info.erro{color:var(--bad)}
+.ret-escolha{display:flex;flex-wrap:wrap;gap:6px}
+.ret-escolha button{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:5px 12px 5px 8px;cursor:pointer;font:inherit;font-size:.85rem;color:var(--muted);display:inline-flex;align-items:center;gap:6px;max-width:100%}
+.ret-escolha button span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+.ret-escolha button[aria-pressed="true"]{color:var(--ink);border-color:currentColor}
+.ret-dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--line)}
+.ret-leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.82rem;color:var(--muted)}
+.ret-leg span{display:inline-flex;align-items:center;gap:6px}
+.ret-leg i{width:18px;height:3px;border-radius:2px;display:inline-block}
+.ret-leg i.media{background:repeating-linear-gradient(90deg,var(--ink) 0 4px,transparent 4px 7px)!important}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:.88rem;z-index:40}
 </style>
 </head>
@@ -359,13 +368,27 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 
   <!-- RETENÇÃO -->
   <section id="tab-retencao" data-tab="retencao" class="grid" hidden>
-    <div class="card">
+    <div class="row">
+      <div class="seg" role="group" aria-label="Modo da retenção">
+        <button type="button" id="retModoUm" aria-pressed="true">Um vídeo</button>
+        <button type="button" id="retModoCmp" aria-pressed="false">Comparar vídeos</button>
+      </div>
+    </div>
+    <div class="card" id="retUm">
       <div class="row"><h2>Onde o público sai do vídeo</h2>
         <select id="retVideo" aria-label="Vídeo"></select></div>
       <div class="chart" id="chartRet"></div>
       <p class="explain" id="retNote">Escolha um vídeo para ver a curva de retenção.</p>
       <div class="row"><span class="explain">Linha cheia: % do público ainda assistindo. Tracejada: comparação com vídeos parecidos (50% = na média).</span>
         <button class="btn" id="retAsk">Analisar este vídeo no Claude</button></div>
+    </div>
+    <div class="card" id="retCmp" hidden>
+      <div class="row"><h2>Comparar retenção</h2><span class="explain">Eixo em % do vídeo, para comparar vídeos de tamanhos diferentes</span></div>
+      <div class="ret-escolha" id="retEscolha"></div>
+      <div class="chart" id="chartCmp"></div>
+      <div class="ret-leg" id="retLeg"></div>
+      <p class="explain" id="cmpNote"></p>
+      <div class="row" style="justify-content:flex-end"><button class="btn" id="cmpAsk">Comparar no Claude</button></div>
     </div>
   </section>
 
