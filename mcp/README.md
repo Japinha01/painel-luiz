@@ -85,13 +85,15 @@ O site não chama o Claude por conta própria. Cada análise tem dois botões:
 
 Na aba **Antes de postar**: o site monta o pedido de avaliação (com o histórico de acertos e erros) e uma imagem com quadros do vídeo; você cola no Claude, anexa a imagem e traz a resposta de volta para o site. Uns 9 dias depois da publicação, o próprio servidor mede os números reais e compara com o previsto.
 
-## E. Agendador de upload (opcional)
+## E. Permissão de escrita: agendador de upload e responder/apagar comentários (opcional)
 
-Fica desligado até você fazer isto:
+Ler comentários e ver os vídeos programados já funciona. Enviar vídeos e responder ou apagar comentários fica desligado até você fazer isto:
 
-1. No Google Cloud do projeto, em **Tela de consentimento OAuth → Acesso a dados**, adicione o escopo `https://www.googleapis.com/auth/youtube.upload`.
-2. No seu PC, na pasta do projeto: `python autorizar.py --upload` → entre com a conta do canal e aceite.
-3. Na VPS, acrescente a linha que ele mostrar (`YT_UPLOAD_REFRESH_TOKEN=...`) em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel`.
+1. No Google Cloud do projeto, em **Tela de consentimento OAuth → Acesso a dados**, adicione os escopos `https://www.googleapis.com/auth/youtube.upload` e `https://www.googleapis.com/auth/youtube.force-ssl`.
+2. No seu PC, na pasta do projeto: `python autorizar.py --escrita` → entre com a conta do canal e aceite.
+3. Na VPS, acrescente a linha que ele mostrar (`YT_ESCRITA_REFRESH_TOKEN=...`) em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel`.
+
+“Apagar” um comentário de outra pessoa o rejeita na moderação (ele some do vídeo); um comentário do próprio canal é apagado de vez.
 
 > ⚠️ Enquanto o projeto do Google Cloud não passar pela auditoria do YouTube, os vídeos enviados pela API podem ficar travados como **privados**, mesmo com data de publicação. Teste com um vídeo antes de confiar no agendamento e confira no Studio.
 
@@ -123,6 +125,7 @@ Fica desligado até você fazer isto:
 | `canal_resumo` | Inscritos, views totais, nº de vídeos |
 | `listar_videos` | Vídeos recentes com views, curtidas, comentários, duração, se é Short e se está programado |
 | `videos_agendados` | Vídeos programados no Studio e a data em que vão ao ar |
+| `comentarios_recentes` | Comentários mais recentes (do canal ou de um vídeo), com respostas e se o canal já respondeu |
 | `metricas_diarias` | Views, minutos, duração média, inscritos +/−, curtidas, compart. por dia |
 | `metricas_por_video` | Tudo por vídeo no período, incluindo % média assistida |
 | `melhores_videos` | Ranking com nota 0–100 |

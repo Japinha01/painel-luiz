@@ -110,8 +110,8 @@ function loadAll(fresh){
 }
 
 // ---------- abas ----------
-const TABS_SIMPLE = [["geral","Visão geral"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
-const TABS_DETAIL = [["geral","Visão geral"],["videos","Vídeos"],["audiencia","Audiência"],["retencao","Retenção"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
+const TABS_SIMPLE = [["geral","Visão geral"],["recs","Recomendações"],["comentarios","Comentários"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
+const TABS_DETAIL = [["geral","Visão geral"],["videos","Vídeos"],["comentarios","Comentários"],["audiencia","Audiência"],["retencao","Retenção"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendados"]];
 function renderTabs(){
   const list = S.mode === "detalhado" ? TABS_DETAIL : TABS_SIMPLE;
   if (!list.some(t => t[0] === S.tab)) S.tab = "geral";
@@ -369,7 +369,7 @@ function renderPlain(diarias, tot){
 // ---------- vídeos (tabela) ----------
 const COLS = [
   ["titulo","Vídeo",false],["publicado","Publicado",false],["tipo","Tipo",false],["views","Views",true],["pct","% assistida",true],
-  ["durMedia","Tempo médio",true],["minutos","Minutos",true],["curtidas","Curtidas",true],["compart","Compart.",true],["inscritos","Inscritos",true],["nota","Nota",true]
+  ["durMedia","Tempo médio",true],["minutos","Minutos",true],["curtidas","Curtidas",true],["compart","Compart.",true],["inscritos","Inscritos",true],["comentarios","Comentários",true],["nota","Nota",true]
 ];
 let sortKey = store.get("bc.sort","views"), sortDir = -1;
 function renderVideos(){
@@ -400,6 +400,7 @@ function renderVideos(){
     cell(fmt.format(v.curtidas), "num");
     cell(fmt.format(v.compart), "num");
     cell(fmt.format(v.inscritos), "num");
+    cell(fmt.format(v.comentarios), "num");
     cell(v.nota == null ? "—" : String(v.nota), "num");
   }
 }
@@ -1039,6 +1040,128 @@ function renderProgramadosDetalhe(box){
   }
 }
 
+
+// ---------- COMENTÁRIOS ----------
+const cmRascunho = {};
+let cms = null, cmErr = null, cmSel = null, cmFiltro = "todos", cmVid = "", cmDelArm = null, podeComentar = false, canalId = null;
+async function loadComentarios(fresh){
+  try{ const j = await api("/api/dados/comentarios_recentes?limite=300" + (fresh ? "&fresco=1" : "")); cms = j.dados || []; cmErr = null; }
+  catch(e){ cmErr = e; }
+  if (S.tab === "comentarios") renderComentarios();
+}
+const quandoCurto = (iso) => { const d = new Date(iso), h = (Date.now() - d) / 3600000; return h < 1 ? "agora" : h < 24 ? Math.round(h) + "h" : h < 24*30 ? Math.round(h/24) + "d" : d.toLocaleDateString("pt-BR"); };
+function fotoAutor(url){ const i = document.createElement("img"); i.alt = ""; i.loading = "lazy"; i.referrerPolicy = "no-referrer"; if (typeof url === "string" && url.startsWith("https://")) i.src = url; return i; }
+function cmFiltrados(){
+  return (cms || []).filter(c => (!cmVid || c.video_id === cmVid) && (cmFiltro === "todos" || (!c.do_canal && !c.respondido_pelo_canal)));
+}
+function renderComentarios(){
+  const cn = S.data.canal.rows; if (cn && !Array.isArray(cn) && cn.id) canalId = cn.id;
+  const list = $("cmList");
+  if (cmErr){ list.textContent = ""; list.appendChild(el("div","empty", errCopy(cmErr))); return; }
+  if (cms === null){ list.innerHTML = '<div class="empty">Carregando comentários…</div>'; return; }
+  // contagem por vídeo no filtro
+  const cont = {}; const tit = {};
+  cms.forEach(c => { cont[c.video_id] = (cont[c.video_id] || 0) + 1 + n(c.respostas_total); tit[c.video_id] = c.video_titulo || c.video_id; });
+  const sel = $("cmVideo"), atual = cmVid; sel.textContent = "";
+  const o0 = el("option", null, "Todos os vídeos (" + cms.length + ")"); o0.value = ""; sel.appendChild(o0);
+  Object.keys(cont).sort((a,b) => cont[b] - cont[a]).forEach(id => { const o = el("option", null, String(tit[id]).slice(0,60) + " (" + cont[id] + ")"); o.value = id; sel.appendChild(o); });
+  sel.value = atual;
+  const semResp = cms.filter(c => !c.do_canal && !c.respondido_pelo_canal).length;
+  $("cmResumo").textContent = cms.length ? cms.length + " conversas recentes · " + semResp + " sem resposta do canal" + (podeComentar ? "" : " · para responder e apagar daqui, libere a permissão de escrita (README, seção E)") : "";
+  const itens = cmFiltrados();
+  list.textContent = "";
+  if (!itens.length){ list.appendChild(el("div","empty", cms.length ? "Nenhum comentário neste filtro." : "Nenhum comentário ainda.")); }
+  for (const c of itens){
+    const b = el("button","cm-item"); b.type = "button"; b.setAttribute("aria-current", String(cmSel === c.id));
+    const h = el("div","cm-head"); h.append(fotoAutor(c.autor_foto), el("strong", null, c.autor || "?"), el("span","muted", "· " + quandoCurto(c.publicado)));
+    if (!c.do_canal && !c.respondido_pelo_canal) h.appendChild(el("span","chip warn","sem resposta"));
+    else if (c.respondido_pelo_canal) h.appendChild(el("span","chip","respondido"));
+    b.append(h, el("div","cm-text", c.texto), el("div","cm-vid", "▶ " + (c.video_titulo || c.video_id) + (c.respostas_total ? " · " + c.respostas_total + " resposta" + (c.respostas_total > 1 ? "s" : "") : "")));
+    b.onclick = () => { cmSel = c.id; cmDelArm = null; renderComentarios(); };
+    list.appendChild(b);
+  }
+  renderCmDetalhe();
+}
+function renderCmDetalhe(){
+  const box = $("cmDetail");
+  const c = (cms || []).find(x => x.id === cmSel);
+  if (!c){ box.className = "card cm-detail vazio"; box.innerHTML = '<div class="empty">Escolha um comentário para ver o vídeo e a conversa.</div>'; return; }
+  box.className = "card cm-detail"; box.textContent = "";
+  const top = el("div","row"); top.append(el("span","eyebrow","Comentário"));
+  const fechar = el("button","btn sm cm-close","Fechar"); fechar.type = "button"; fechar.onclick = () => { cmSel = null; renderComentarios(); };
+  top.appendChild(fechar); box.appendChild(top);
+  // vídeo relacionado
+  const id = safeId(c.video_id);
+  const vv = videosMerged().find(x => x.id === c.video_id), vl = asArr(S.data.videos.rows).find(x => x.id === c.video_id);
+  const vb = el("div","cm-video");
+  const th = document.createElement("img"); th.alt = ""; if (id) th.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+  const info = el("div"); info.style.minWidth = "0"; info.style.display = "flex"; info.style.flexDirection = "column"; info.style.gap = "4px";
+  info.appendChild(el("strong","vtitle", c.video_titulo || c.video_id));
+  const stats = [];
+  if (vl) stats.push(fmt.format(n(vl.views)) + " views no total", (vl.short ? "Short" : "vídeo longo"));
+  if (vv) stats.push(fmt1.format(vv.pct) + "% assistido no período");
+  const totalCm = (cms || []).filter(x => x.video_id === c.video_id).reduce((a,x) => a + 1 + n(x.respostas_total), 0);
+  stats.push(totalCm + " comentário(s) recentes");
+  info.appendChild(el("span","explain", stats.join(" · ")));
+  if (id){
+    const links = el("div","acts");
+    const a1 = el("a","btn sm","Abrir no YouTube"); a1.href = "https://www.youtube.com/watch?v=" + id + "&lc=" + encodeURIComponent(c.id); a1.target = "_blank"; a1.rel = "noopener";
+    const a2 = el("a","btn sm","Studio"); a2.href = "https://studio.youtube.com/video/" + id + "/comments"; a2.target = "_blank"; a2.rel = "noopener";
+    const a3 = el("button","btn sm","Ver todos deste vídeo"); a3.type = "button"; a3.onclick = () => { cmVid = c.video_id; renderComentarios(); };
+    links.append(a1, a2, a3); info.appendChild(links);
+  }
+  vb.append(th, info); box.appendChild(vb);
+  // conversa
+  const thr = el("div","cm-thread");
+  const bloco = (x, reply) => {
+    const d = el("div","cm-c" + (reply ? " reply" : "") + (canalId && x.autor_canal_id === canalId ? " canal" : ""));
+    const h = el("div","cm-head"); h.append(fotoAutor(x.autor_foto), el("strong", null, x.autor || "?"), el("span","muted", "· " + new Date(x.publicado).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})));
+    d.append(h, el("div","cm-text", x.texto));
+    const acts = el("div","cm-acts"); acts.appendChild(el("span","muted", "♥ " + n(x.curtidas)));
+    if (podeComentar){
+      const doCanal = !!(canalId && x.autor_canal_id === canalId);
+      const del = el("button", null, cmDelArm === x.id ? "Confirmar: " + (doCanal ? "apagar de vez" : "ocultar do vídeo") : (doCanal ? "Apagar" : "Ocultar"));
+      del.type = "button";
+      del.onclick = async () => {
+        if (cmDelArm !== x.id){ cmDelArm = x.id; renderCmDetalhe(); return; }
+        cmDelArm = null; del.disabled = true;
+        try{ await api("/api/comentarios/remover", {method:"POST", json:{id:x.id, do_canal:doCanal}}); toast(doCanal ? "Comentário apagado." : "Comentário ocultado."); if (!reply) cmSel = null; await loadComentarios(true); }
+        catch(e){ toast(errCopy(e)); del.disabled = false; }
+      };
+      acts.appendChild(del);
+    }
+    d.appendChild(acts); return d;
+  };
+  thr.appendChild(bloco(c, false));
+  asArr(c.respostas).forEach(r => thr.appendChild(bloco(r, true)));
+  if (n(c.respostas_total) > asArr(c.respostas).length) thr.appendChild(el("span","explain", "Há mais respostas: veja todas no YouTube."));
+  box.appendChild(thr);
+  // responder
+  const ta = document.createElement("textarea"); ta.rows = 3; ta.maxLength = 9000; ta.placeholder = "Escreva a resposta do canal"; ta.value = cmRascunho[c.id] || ""; ta.oninput = () => { cmRascunho[c.id] = ta.value; };
+  ta.style.cssText = "border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0;width:100%";
+  const acts = el("div","acts");
+  const sug = el("button","btn sm","Sugerir resposta no Claude"); sug.type = "button";
+  sug.onclick = () => abrirClaude("Sugira 3 respostas curtas, simpáticas e úteis (estilo do canal, em português) para este comentário no vídeo “" + (c.video_titulo || "") + "”:\n\n“" + c.texto.slice(0, 1500) + "”" + (asArr(c.respostas).length ? "\n\nRespostas já feitas: " + asArr(c.respostas).map(r => r.autor + ": " + r.texto).join(" | ").slice(0, 1500) : "") + "\n\nSe a pergunta for sobre imposto ou contabilidade, responda certo mas sem prometer nada que dependa do caso de cada um.", "simples");
+  if (podeComentar && c.pode_responder !== false){
+    const env = el("button","btn primary sm","Responder"); env.type = "button";
+    env.onclick = async () => {
+      const t = ta.value.trim(); if (!t) return;
+      env.disabled = true;
+      try{ await api("/api/comentarios/responder", {method:"POST", json:{parent_id:c.id, texto:t}}); toast("Resposta publicada."); delete cmRascunho[c.id]; await loadComentarios(true); }
+      catch(e){ toast(errCopy(e)); env.disabled = false; }
+    };
+    acts.append(env, sug); box.append(ta, acts);
+  } else {
+    acts.appendChild(sug);
+    if (id){ const a = el("a","btn sm","Responder no YouTube"); a.href = "https://www.youtube.com/watch?v=" + id + "&lc=" + encodeURIComponent(c.id); a.target = "_blank"; a.rel = "noopener"; acts.appendChild(a); }
+    box.appendChild(acts);
+    if (!podeComentar) box.appendChild(el("p","explain","Para responder e apagar direto daqui, falta liberar a permissão de escrita na VPS (README, seção E)."));
+  }
+}
+$("cmTodos").onclick = () => { cmFiltro = "todos"; $("cmTodos").setAttribute("aria-pressed","true"); $("cmSem").setAttribute("aria-pressed","false"); renderComentarios(); };
+$("cmSem").onclick = () => { cmFiltro = "sem"; $("cmTodos").setAttribute("aria-pressed","false"); $("cmSem").setAttribute("aria-pressed","true"); renderComentarios(); };
+$("cmVideo").onchange = (e) => { cmVid = e.target.value; renderComentarios(); };
+
 // ---------- render principal ----------
 function render(){
   renderTabs(); renderBanner(); setUpdated();
@@ -1050,6 +1173,7 @@ function render(){
   if (S.tab === "antes") renderHistory();
   if (S.tab === "recados"){ rcUnread = false; rcSeen = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : rcSeen; renderRecados(); }
   if (S.tab === "agendar") renderAgenda();
+  if (S.tab === "comentarios" && !document.querySelector(".cm-detail textarea:focus")) renderComentarios();
 }
 
 // ---------- eventos ----------
@@ -1057,7 +1181,7 @@ $("modeSimple").onclick = () => { S.mode = "simples"; store.set("bc.mode","simpl
 $("modeDetail").onclick = () => { S.mode = "detalhado"; store.set("bc.mode","detalhado"); render(); };
 $("period").value = String(S.days);
 $("period").onchange = (e) => { S.days = Number(e.target.value) || 28; store.set("bc.days", String(S.days)); retCache = {}; retSel = null; loadAll(false); };
-$("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(true); };
+$("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(true); loadComentarios(true); };
 $("retVideo").onchange = (e) => { retSel = e.target.value; loadRet(retSel); };
 $("ansSimple").onclick = () => { S.ans = "simples"; $("ansSimple").setAttribute("aria-pressed","true"); $("ansDetail").setAttribute("aria-pressed","false"); };
 $("ansDetail").onclick = () => { S.ans = "detalhado"; $("ansSimple").setAttribute("aria-pressed","false"); $("ansDetail").setAttribute("aria-pressed","true"); };
@@ -1079,10 +1203,10 @@ $("loginForm").addEventListener("submit", async (e) => {
   finally{ $("lgBtn").disabled = false; }
 });
 function start(me){
-  $("who").textContent = me.nome;
+  $("who").textContent = me.nome; podeComentar = !!me.comentarios;
   if (started){ loadAll(false); return; }
   started = true;
-  loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false);
+  loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false);
   setInterval(() => { if (!document.hidden) loadRecados(); }, 15000);
 }
 buildCtas();

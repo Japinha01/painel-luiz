@@ -87,6 +87,22 @@ class YouTube:
             out += d.get("items", [])
         return out
 
+    def comentarios(self, video_id: str | None = None, limite: int = 100) -> list[dict]:
+        """Conversas de comentários (comentário + respostas), das mais novas para as mais antigas."""
+        p = {"part": "snippet,replies", "maxResults": 100, "order": "time", "textFormat": "plainText"}
+        if video_id:
+            p["videoId"] = video_id
+        else:
+            p["allThreadsRelatedToChannelId"] = self.canal()["id"]
+        out, token = [], None
+        while len(out) < limite:
+            d = self._get(f"{DATA_API}/commentThreads", {**p, "pageToken": token})
+            out += d.get("items", [])
+            token = d.get("nextPageToken")
+            if not token:
+                break
+        return out[:limite]
+
     # ---------- Analytics API ----------
     def relatorio(self, inicio: str, fim: str, metricas: str, dimensoes: str | None = None,
                   filtros: str | None = None, ordenar: str | None = None, limite: int | None = None) -> list[dict]:

@@ -97,6 +97,31 @@ def videos_agendados(limite: int = 100) -> list[dict]:
     return sorted(out, key=lambda v: v["agendado_para"])
 
 
+def _coment(c: dict) -> dict:
+    s = c["snippet"]
+    return {"id": c["id"], "autor": s.get("authorDisplayName", ""), "autor_canal_id": (s.get("authorChannelId") or {}).get("value"),
+            "autor_foto": s.get("authorProfileImageUrl"), "texto": s.get("textDisplay", ""), "curtidas": s.get("likeCount", 0),
+            "publicado": s.get("publishedAt")}
+
+
+@mcp.tool(description="Comentários mais recentes do canal (ou de um vídeo, com video_id), cada um com as respostas, o vídeo e se o canal já respondeu. Só leitura.")
+def comentarios_recentes(limite: int = 50, video_id: str | None = None) -> list[dict]:
+    canal_id = yt().canal()["id"]
+    threads = yt().comentarios(video_id, max(1, min(limite, 500)))
+    titulos = _titulos(list({t["snippet"].get("videoId") for t in threads if t["snippet"].get("videoId")}))
+    out = []
+    for t in threads:
+        sn = t["snippet"]
+        top = _coment(sn["topLevelComment"])
+        resp = [_coment(r) for r in reversed((t.get("replies") or {}).get("comments", []))]
+        vid = sn.get("videoId")
+        out.append({**top, "video_id": vid, "video_titulo": titulos.get(vid, {}).get("titulo", ""),
+                    "respostas_total": sn.get("totalReplyCount", 0), "respostas": resp, "pode_responder": sn.get("canReply", False),
+                    "do_canal": top["autor_canal_id"] == canal_id,
+                    "respondido_pelo_canal": any(r["autor_canal_id"] == canal_id for r in resp)})
+    return out
+
+
 @mcp.tool(description="Métricas do canal dia a dia: views, minutos assistidos, duração média, inscritos ganhos e perdidos, curtidas e compartilhamentos. Padrão: últimos 28 dias.")
 def metricas_diarias(inicio: str | None = None, fim: str | None = None) -> list[dict]:
     i, f = _periodo(inicio, fim)

@@ -24,7 +24,9 @@ import re
 import secrets
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -47,6 +49,7 @@ MAX_VIDEO = 4 * 1024 * 1024 * 1024  # 4 GB
 RE_DATA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RE_VIDEO = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 RE_ID = re.compile(r"^[a-f0-9]{16}$")
+RE_COMENT = re.compile(r"^[A-Za-z0-9_.-]{10,120}$")
 
 # ---------------------------------------------------------------- ferramentas
 def _int(lo, hi):
@@ -83,6 +86,7 @@ FERRAMENTAS = {
     "comparar_periodos": (ferr.comparar_periodos, {"dias": _int(1, 365)}),
     "melhor_dia_para_postar": (ferr.melhor_dia_para_postar, {"limite": _int(1, 200)}),
     "videos_agendados": (ferr.videos_agendados, {"limite": _int(1, 200)}),
+    "comentarios_recentes": (ferr.comentarios_recentes, {"limite": _int(1, 500), "video_id": _video}),
 }
 _cache: dict = {}
 _cache_lock = threading.Lock()
@@ -265,16 +269,59 @@ RE_IMG = re.compile(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
 
 
 # ---------------------------------------------------------------- agendador de upload
+def _token_escrita_env():
+    # YT_ESCRITA_REFRESH_TOKEN (autorizar.py --escrita) vale para envio e comentários;
+    # YT_UPLOAD_REFRESH_TOKEN é o nome antigo, só de envio.
+    return os.environ.get("YT_ESCRITA_REFRESH_TOKEN") or os.environ.get("YT_UPLOAD_REFRESH_TOKEN")
+
+
 def upload_configurado():
-    return bool(os.environ.get("YT_UPLOAD_REFRESH_TOKEN"))
+    return bool(_token_escrita_env())
+
+
+def comentarios_configurado():
+    return bool(os.environ.get("YT_ESCRITA_REFRESH_TOKEN"))
+
+
+_tok_cache = {"t": None, "exp": 0}
 
 
 def _token_upload():
+    if _tok_cache["t"] and _tok_cache["exp"] > time.time() + 60:
+        return _tok_cache["t"]
     cli = ler_cliente()
     r = post_form("https://oauth2.googleapis.com/token", {
         "client_id": cli["client_id"], "client_secret": cli["client_secret"],
-        "refresh_token": os.environ["YT_UPLOAD_REFRESH_TOKEN"], "grant_type": "refresh_token"})
+        "refresh_token": _token_escrita_env(), "grant_type": "refresh_token"})
+    _tok_cache.update(t=r["access_token"], exp=time.time() + int(r.get("expires_in", 3600)))
     return r["access_token"]
+
+
+def google_escrita(metodo, caminho, params, corpo=None):
+    """Chamada à YouTube Data API com a permissão de escrita (comentários)."""
+    url = "https://www.googleapis.com/youtube/v3/" + caminho + "?" + urllib.parse.urlencode(params)
+    dados = json.dumps(corpo).encode() if corpo is not None else None
+    req = urllib.request.Request(url, data=dados, method=metodo, headers={
+        "Authorization": f"Bearer {_token_upload()}", **({"Content-Type": "application/json"} if dados else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            txt_ = r.read()
+            return json.loads(txt_) if txt_ else {}
+    except urllib.error.HTTPError as e:
+        corpo_err = e.read().decode(errors="replace")
+        try:
+            msg = json.loads(corpo_err)["error"]["message"]
+        except Exception:
+            msg = corpo_err[:300]
+        if e.code == 403 and "insufficient" in corpo_err.lower():
+            msg = "Falta a permissão de comentários. Rode `python autorizar.py --escrita` (README, seção E)."
+        raise ErroHTTP(502, f"YouTube {e.code}: {msg}")
+
+
+def esquecer_comentarios():
+    with _cache_lock:
+        for k in [k for k in _cache if k.startswith("comentarios_recentes")]:
+            _cache.pop(k, None)
 
 
 def _marcar(id_, **campos):
@@ -411,7 +458,7 @@ class Painel(BaseHTTPRequestHandler):
             partes = caminho.strip("/").split("/")[1:]
             alvo = partes[0] if partes else ""
             if alvo == "eu":
-                return self.responder(200, {"nome": nome, "upload": upload_configurado()})
+                return self.responder(200, {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado()})
             if alvo == "sair" and metodo == "POST":
                 return self.responder(200, {"ok": True}, {"Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"})
             if alvo == "dados" and metodo == "GET" and len(partes) == 2 and partes[1] in FERRAMENTAS:
@@ -421,6 +468,8 @@ class Painel(BaseHTTPRequestHandler):
                 return self.avaliacoes(metodo, partes[1:])
             if alvo == "recados":
                 return self.recados(metodo, partes[1:])
+            if alvo == "comentarios":
+                return self.comentarios(metodo, partes[1:])
             if alvo == "agendamentos":
                 return self.agendamentos(metodo, partes[1:], q)
             raise ErroHTTP(404, "Não encontrado.")
@@ -458,7 +507,7 @@ class Painel(BaseHTTPRequestHandler):
             raise ErroHTTP(401, "Senha errada.")
         _falhas.pop(ip, None)
         ck = f"{COOKIE}={assinar(nome)}; Path=/; Max-Age={SESSAO_DIAS * 86400}; HttpOnly; Secure; SameSite=Lax"
-        self.responder(200, {"nome": nome, "upload": upload_configurado()}, {"Set-Cookie": ck})
+        self.responder(200, {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado()}, {"Set-Cookie": ck})
 
     # ---- avaliações
     def avaliacoes(self, metodo, resto):
@@ -541,6 +590,30 @@ class Painel(BaseHTTPRequestHandler):
                     pass
             return self.responder(200, {"ok": True})
         raise ErroHTTP(404, "Não encontrado.")
+
+    # ---- comentários (responder e ocultar exigem YT_ESCRITA_REFRESH_TOKEN)
+    def comentarios(self, metodo, resto):
+        if metodo != "POST" or len(resto) != 1 or resto[0] not in ("responder", "remover"):
+            raise ErroHTTP(404, "Não encontrado.")
+        if not comentarios_configurado():
+            raise ErroHTTP(503, "Responder e apagar comentários ainda não foi liberado na VPS (README, seção E).")
+        d = self.corpo_json()
+        cid = d.get("id") if resto[0] == "remover" else d.get("parent_id")
+        if not isinstance(cid, str) or not RE_COMENT.match(cid):
+            raise ErroHTTP(400, "Comentário inválido.")
+        if resto[0] == "responder":
+            texto = txt(d.get("texto"), 9000).strip()
+            if not texto:
+                raise ErroHTTP(400, "Escreva a resposta.")
+            r = google_escrita("POST", "comments", {"part": "snippet"}, {"snippet": {"parentId": cid, "textOriginal": texto}})
+            esquecer_comentarios()
+            return self.responder(200, {"ok": True, "id": r.get("id")})
+        if d.get("do_canal"):
+            google_escrita("DELETE", "comments", {"id": cid})  # comentário do próprio canal: apaga de vez
+        else:
+            google_escrita("POST", "comments/setModerationStatus", {"id": cid, "moderationStatus": "rejected"})  # de outra pessoa: some do vídeo
+        esquecer_comentarios()
+        return self.responder(200, {"ok": True})
 
     # ---- agendador
     def agendamentos(self, metodo, resto, q):
