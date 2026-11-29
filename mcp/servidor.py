@@ -556,9 +556,23 @@ def _drive_id(texto: str) -> str | None:
     return None
 
 
+_yt_drive: YouTube | None = None
+
+
+def yt_drive() -> YouTube:
+    """Drive só vem no token do autorizar.py --escrita (.env): o botão "Conectar canal" do site não pede o Drive."""
+    global _yt_drive
+    tok = os.environ.get("YT_ESCRITA_REFRESH_TOKEN")
+    if not tok:
+        return yt_escrita()
+    if _yt_drive is None:
+        _yt_drive = YouTube(refresh_token=tok)
+    return _yt_drive
+
+
 def _drive(caminho: str, params: dict) -> dict:
     try:
-        return yt_escrita()._get(f"{DRIVE_API}/{caminho}", {"supportsAllDrives": "true", **params})
+        return yt_drive()._get(f"{DRIVE_API}/{caminho}", {"supportsAllDrives": "true", **params})
     except ToolError as e:
         msg = str(e)
         if "403" in msg and ("insufficient" in msg.lower() or "scope" in msg.lower()):
@@ -646,8 +660,8 @@ def enviar_video(titulo: str, drive_id: str | None = None, url: str | None = Non
     publicar = _data_hora(data_hora).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if data_hora else None
     p = _painel()
     if not p.upload_configurado():
-        raise ToolError("Enviar vídeos precisa da permissão de escrita: rode `python autorizar.py --escrita` e "
-                        "coloque YT_ESCRITA_REFRESH_TOKEN no .env da VPS (README, seção E).")
+        raise ToolError("Enviar vídeos precisa da permissão de escrita: no site do painel, clique em "
+                        "\"Conectar canal do YouTube\" (ou veja o README, seção E).")
     usados, renova = p.envios_hoje()
     if usados >= p.LIMITE_ENVIOS_DIA:
         raise ToolError(f"Limite de {p.LIMITE_ENVIOS_DIA} envios por dia atingido. Libera de novo às "
@@ -663,7 +677,7 @@ def enviar_video(titulo: str, drive_id: str | None = None, url: str | None = Non
         if int(f.get("size") or 0) > MAX_BAIXAR:
             raise ToolError("O vídeo passa de 4 GB.")
         link = f"{DRIVE_API}/files/{fid}?alt=media&supportsAllDrives=true"
-        cab = {"Authorization": f"Bearer {yt_escrita()._access_token()}"}
+        cab = {"Authorization": f"Bearer {yt_drive()._access_token()}"}
         nome_arq = (f.get("name") or "drive")[:120]
     else:
         link = _link_direto(url)
