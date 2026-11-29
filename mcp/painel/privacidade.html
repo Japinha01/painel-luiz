@@ -40,13 +40,18 @@ h1{font-size:1.7rem;line-height:1.2} h2{font-size:1.15rem;margin-top:2em} a{colo
 <h2>Segurança</h2>
 <p>O acesso ao site exige senha. A conexão é sempre criptografada (HTTPS), e cada cliente tem dados e endereço separados.</p>
 
-<p class="muted" style="margin-top:3em">Última atualização: 29/11/2026. Contato: <span class="contato">pelo e-mail informado na contratação</span>.</p>
+<p class="muted" style="margin-top:3em">Última atualização: 29/11/2026. Contato: <span class="contato">pelo contato informado na contratação</span>.</p>
 </main>
 <script>
 fetch("/api/publico").then(r => r.json()).then(j => {
   document.querySelectorAll(".nomePainel").forEach(e => { e.textContent = j.painel || "Painel"; });
   if (j.contato) document.querySelectorAll(".contato").forEach(e => {
-    e.textContent = ""; const a = document.createElement("a"); a.href = "mailto:" + j.contato; a.textContent = j.contato; e.appendChild(a); });
+    e.textContent = ""; const a = document.createElement("a"); a.textContent = j.contato; a.target = "_blank"; a.rel = "noopener";
+    const dig = j.contato.replace(/\D/g, "");
+    if (/@/.test(j.contato)) a.href = "mailto:" + j.contato.trim();
+    else if (dig.length >= 10 && dig.length <= 13) a.href = "https://wa.me/" + (dig.length <= 11 ? "55" + dig : dig);
+    else { e.textContent = j.contato; return; }
+    e.appendChild(a); });
 }).catch(() => {});
 </script>
 </body></html>

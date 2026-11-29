@@ -1857,13 +1857,25 @@ function aplicarMarca(painel, canal){
   if (painel){ document.querySelectorAll(".nomePainel").forEach(h => { h.textContent = painel; }); document.title = painel; }
   if (canal) $("lgCanal").textContent = canal;
 }
+// "WhatsApp 62 98578-4985" ou "(62) 98578-4985" vira link do WhatsApp; e-mail vira mailto
+function linkContato(c){
+  const dig = String(c).replace(/\D/g, "");
+  const a = document.createElement("a"); a.textContent = c; a.target = "_blank"; a.rel = "noopener";
+  if (/@/.test(c)) a.href = "mailto:" + c.trim();
+  else if (dig.length >= 10 && dig.length <= 13) a.href = "https://wa.me/" + (dig.length <= 11 ? "55" + dig : dig);
+  else return document.createTextNode(c);
+  return a;
+}
 function renderTeste(){
   const t = euInfo && euInfo.teste, box = $("testeBox");
   $("opiniaoBtn").hidden = !t;
   if (!t){ box.hidden = true; $("fimBox").hidden = true; return; }
   if (t.acabou){
     $("fimBox").hidden = false;
-    if (euInfo.contato) $("fimTexto").textContent = "Obrigado por testar! Para continuar usando o painel e o conector do Claude, fale com " + euInfo.contato + ". Seus dados ficam guardados.";
+    if (euInfo.contato){
+      const f = $("fimTexto"); f.textContent = "Obrigado por testar! Para continuar usando o painel e o conector do Claude, fale com ";
+      f.appendChild(linkContato(euInfo.contato)); f.appendChild(document.createTextNode(". Seus dados ficam guardados."));
+    }
     return;
   }
   $("fimBox").hidden = true;

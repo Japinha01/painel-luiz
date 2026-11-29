@@ -14,6 +14,7 @@
 #   bash clientes.sh cortesia <apelido>                               acesso grátis sem prazo (ex.: quem ajuda a testar)
 #   bash clientes.sh opinioes [apelido]                               mostra as opiniões deixadas no site
 #   bash clientes.sh contato <apelido> "<e-mail ou WhatsApp>"         contato que aparece para o cliente
+#   bash clientes.sh contato-padrao "<e-mail ou WhatsApp>"            contato dos clientes novos e dos que estão sem contato
 #   bash clientes.sh adm-instalar <dominio>                           instala o painel ADM (site para fazer tudo isso)
 #   (o painel ADM usa também: json, opinioes-json, info, google-web)
 #
@@ -176,6 +177,7 @@ criar)
   [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh criar <apelido> <dominio> \"<Nome do painel>\" [contato]"; exit 1; }
   [[ ! -d $BASE/$AP ]] || { echo "Já existe um cliente '$AP'."; exit 1; }
   validar_texto "$NOME"; validar_texto "$CONTATO"
+  [[ -n "$CONTATO" || ! -f $BASE/contato-padrao ]] || CONTATO=$(cat $BASE/contato-padrao)
   IP_VPS=$(curl -s4 https://api.ipify.org || true)
   IP_DNS=$(getent ahostsv4 "$DOM" | awk 'NR==1{print $1}' || true)
   if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
@@ -278,6 +280,20 @@ cortesia)
   echo "PAINEL_CORTESIA=1" >> "$BASE/$2/.env"
   systemctl restart "central-mcp@$2" "central-painel@$2"
   echo "Cliente '$2' com acesso de cortesia (grátis, sem prazo)."
+  ;;
+contato-padrao)
+  validar_texto "${2:-}"; [[ -n "${2:-}" ]] || { echo "Uso: bash clientes.sh contato-padrao \"WhatsApp 62 9...\""; exit 1; }
+  mkdir -p $BASE; chmod 711 $BASE
+  printf '%s' "$2" > $BASE/contato-padrao
+  for e in $BASE/*/.env; do
+    [[ -f $e ]] || continue
+    grep -q '^PAINEL_CONTATO=.' "$e" && continue
+    ap=$(basename "$(dirname "$e")")
+    def_env "$e" PAINEL_CONTATO "$2"
+    systemctl restart "central-painel@$ap" 2>/dev/null || true
+    echo "  $ap: contato preenchido"
+  done
+  echo "Contato padrão salvo. Clientes novos já nascem com ele."
   ;;
 contato)
   validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
