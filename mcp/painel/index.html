@@ -171,6 +171,11 @@ img{max-width:100%}
 .prog div{height:100%;background:var(--accent);width:0}
 .field input[type=datetime-local]{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit}
 a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
+@media (max-width:560px){
+  #rcForm{flex-wrap:wrap}
+  #rcForm textarea{flex:1 1 100%;order:-1}
+  #rcForm .btn{flex:1}
+}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:.88rem;z-index:40}
 </style>
 </head>
@@ -324,7 +329,7 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
       <form class="composer" id="rcForm">
         <label class="btn" for="rcFile" title="Anexar imagem" style="display:inline-flex;align-items:center">Imagem</label>
         <input type="file" id="rcFile" accept="image/*" hidden>
-        <textarea id="rcText" rows="2" maxlength="4000" placeholder="Escreva um recado, cole um print (Ctrl+V) ou arraste uma imagem"></textarea>
+        <textarea id="rcText" rows="2" maxlength="4000" placeholder="Escreva um recado ou cole um print"></textarea>
         <button class="btn primary" id="rcSend" type="submit">Enviar</button>
       </form>
       <p class="explain" id="rcStatus"></p>
