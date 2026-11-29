@@ -1,10 +1,17 @@
 """Rode UMA vez no computador do dono do canal: abre o navegador, ele entra na conta
-do Google do canal e autoriza só leitura. Grava token.json ao lado deste arquivo."""
-import json, secrets, threading, time, urllib.parse, webbrowser
+do Google do canal e autoriza só leitura. Grava token.json ao lado deste arquivo.
+
+    python autorizar.py           -> leitura das métricas (MCP e painel)
+    python autorizar.py --upload  -> permissão de ENVIO, só para o agendador de upload do painel
+"""
+import json, secrets, sys, threading, time, urllib.parse, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from comum import ESCOPOS, TOKEN, ler_cliente, post_form
 
 PORTA = 8765
+UPLOAD = "--upload" in sys.argv
+if UPLOAD:
+    ESCOPOS = ["https://www.googleapis.com/auth/youtube.upload"]
 cli = ler_cliente()
 estado = secrets.token_urlsafe(16)
 redirect = f"http://127.0.0.1:{PORTA}/"
@@ -43,6 +50,11 @@ t = post_form("https://oauth2.googleapis.com/token", {
 })
 if "refresh_token" not in t:
     raise SystemExit("O Google não devolveu refresh_token. Remova o acesso do app em myaccount.google.com/permissions e rode de novo.")
+if UPLOAD:
+    print("\nPermissão de envio autorizada. Na VPS, acrescente esta linha em /opt/youtube-mcp/.env:")
+    print("  YT_UPLOAD_REFRESH_TOKEN=" + t["refresh_token"])
+    print("e rode: systemctl restart youtube-painel")
+    raise SystemExit(0)
 TOKEN.write_text(json.dumps({"refresh_token": t["refresh_token"], "access_token": t["access_token"],
                              "expira_em": time.time() + int(t.get("expires_in", 3600))}, indent=2))
 print(f"\ntoken.json salvo em {TOKEN}. Guarde-o como senha: dá leitura das métricas do canal.")

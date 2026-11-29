@@ -1,6 +1,11 @@
-# MCP do YouTube na VPS — passo a passo
+# MCP do YouTube + site do painel na VPS — passo a passo
 
-Liga o Claude (web, celular e desktop) direto nas métricas do canal. Só leitura: nada é publicado, editado ou apagado.
+Duas coisas rodam juntas na VPS, no mesmo endereço (`mcp.japax01.com.br`):
+
+- **Site do painel** na raiz (`https://mcp.japax01.com.br/`), com senha: métricas, recomendações, avaliação antes de postar, recados e agendador.
+- **MCP** escondido no caminho secreto (`https://mcp.japax01.com.br/<segredo>/mcp`): liga o Claude (web, celular e desktop) nas métricas do canal.
+
+A leitura das métricas é só leitura. O único recurso que publica alguma coisa é o agendador de upload, que fica desligado até você autorizar (seção E).
 
 São 3 partes: **(A)** criar o acesso no Google, **(B)** autorizar o canal no seu PC, **(C)** instalar na VPS.
 
@@ -42,7 +47,7 @@ No fim o terminal mostra 3 valores: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` e
 **2. Enviar os arquivos.** No terminal do seu PC, na pasta do projeto (troque o IP):
 
 ```bash
-scp comum.py servidor.py requirements.txt instalar.sh root@IP_DA_VPS:/root/youtube-mcp/
+scp -r comum.py servidor.py painel_servidor.py painel requirements.txt instalar.sh root@IP_DA_VPS:/root/youtube-mcp/
 ```
 
 (Se der erro de pasta inexistente, rode antes `ssh root@IP_DA_VPS "mkdir -p /root/youtube-mcp"`.)
@@ -55,7 +60,7 @@ cd /root/youtube-mcp
 bash instalar.sh mcp.japax01.com.br seu@email.com
 ```
 
-O script instala tudo, pede os 3 valores do passo B, cria o serviço, o HTTPS e no fim mostra a **URL do conector**:
+O script instala tudo, pede os 3 valores do passo B e **a senha do site** (na primeira vez), cria os dois serviços, o HTTPS e no fim mostra a **URL do conector**:
 
 ```
 https://mcp.japax01.com.br/<segredo-longo>/mcp
@@ -67,17 +72,42 @@ Se ele parar avisando que **as portas 80/443 já estão em uso** (VPS com n8n, C
 
 Teste perguntando: *"Resumo do canal nos últimos 28 dias"*.
 
+**5. Abrir o site.** Entre em `https://mcp.japax01.com.br/`, digite seu nome e a senha do painel. Passe a mesma senha para quem também vai acompanhar o canal. Quem já tinha o MCP instalado só precisa mandar os arquivos novos e rodar o `instalar.sh` de novo: a URL do conector não muda.
+
+---
+
+## D. Como o site usa o Claude (sem custo extra)
+
+O site não chama o Claude por conta própria. Cada análise tem dois botões:
+
+- **Abrir no Claude** — abre uma conversa nova no claude.ai com a pergunta pronta. Quem tem o conector deste MCP no Claude recebe a resposta com os números buscados na hora. Usa o plano do Claude de quem clicou.
+- **Copiar com os dados** — copia a pergunta junto com os números que estão na tela, para colar em qualquer conversa (serve para quem não tem o conector).
+
+Na aba **Antes de postar**: o site monta o pedido de avaliação (com o histórico de acertos e erros) e uma imagem com quadros do vídeo; você cola no Claude, anexa a imagem e traz a resposta de volta para o site. Uns 9 dias depois da publicação, o próprio servidor mede os números reais e compara com o previsto.
+
+## E. Agendador de upload (opcional)
+
+Fica desligado até você fazer isto:
+
+1. No Google Cloud do projeto, em **Tela de consentimento OAuth → Acesso a dados**, adicione o escopo `https://www.googleapis.com/auth/youtube.upload`.
+2. No seu PC, na pasta do projeto: `python autorizar.py --upload` → entre com a conta do canal e aceite.
+3. Na VPS, acrescente a linha que ele mostrar (`YT_UPLOAD_REFRESH_TOKEN=...`) em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel`.
+
+> ⚠️ Enquanto o projeto do Google Cloud não passar pela auditoria do YouTube, os vídeos enviados pela API podem ficar travados como **privados**, mesmo com data de publicação. Teste com um vídeo antes de confiar no agendamento e confira no Studio.
+
 ---
 
 ## Comandos úteis na VPS
 
 | Para | Comando |
 |---|---|
-| Ver se está rodando | `systemctl status youtube-mcp` |
-| Ver os erros recentes | `journalctl -u youtube-mcp -n 50` |
-| Reiniciar | `systemctl restart youtube-mcp` |
+| Ver se está rodando | `systemctl status youtube-mcp youtube-painel` |
+| Ver os erros recentes | `journalctl -u youtube-mcp -n 50` (site: `-u youtube-painel`) |
+| Reiniciar | `systemctl restart youtube-mcp youtube-painel` |
+| Trocar a senha do site | edite `PAINEL_SENHA` em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel` |
+| Avaliações, recados e envios | ficam em `/opt/youtube-mcp/dados/` (faça cópia de vez em quando) |
 | Ver a URL de novo | `grep SEGREDO /opt/youtube-mcp/.env` |
-| Atualizar o código | envie os `.py` novos e rode `bash instalar.sh mcp.japax01.com.br seu@email.com` de novo |
+| Atualizar o código | `cd` na pasta do clone na VPS, `git pull` e rode `bash mcp/instalar.sh mcp.japax01.com.br seu@email.com` de novo |
 | Trocar o segredo (se a URL vazar) | apague a linha `MCP_SEGREDO` de `/opt/youtube-mcp/.env`, rode o `instalar.sh` de novo e atualize a URL no claude.ai |
 
 ## Segurança
