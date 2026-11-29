@@ -63,6 +63,22 @@ class YouTube:
                                      headers={"Authorization": f"Bearer {self._access_token()}"})
         return _abrir(req)
 
+    def _enviar(self, metodo: str, url: str, params: dict, corpo: dict) -> dict:
+        """Escrita na Data API (precisa do token de escrita, autorizar.py --escrita)."""
+        req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", data=json.dumps(corpo).encode(), method=metodo,
+                                     headers={"Authorization": f"Bearer {self._access_token()}", "Content-Type": "application/json"})
+        return _abrir(req)
+
+    def video_para_editar(self, video_id: str) -> dict:
+        d = self._get(f"{DATA_API}/videos", {"part": "snippet,status", "id": video_id})
+        if not d.get("items"):
+            raise ToolError(f"Vídeo {video_id} não encontrado neste canal.")
+        return d["items"][0]
+
+    def salvar_video(self, video_id: str, snippet: dict, status: dict) -> dict:
+        return self._enviar("PUT", f"{DATA_API}/videos", {"part": "snippet,status"},
+                            {"id": video_id, "snippet": snippet, "status": status})
+
     # ---------- Data API ----------
     def canal(self) -> dict:
         d = self._get(f"{DATA_API}/channels", {"part": "snippet,statistics,contentDetails", "mine": "true"})

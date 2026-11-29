@@ -10,13 +10,15 @@ import os
 import statistics
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 from comum import ToolError, YouTube, segundos_iso
 
 mcp = MCPServer(
     name="youtube-metricas",
     instructions=(
-        "Ferramentas só de leitura para o canal do YouTube autorizado. Datas no formato AAAA-MM-DD. "
+        "Ferramentas para o canal do YouTube autorizado. Quase todas só leem; agendar_video e editar_video ALTERAM o canal: "
+        "antes de chamar, confirme com o usuário o vídeo (título) e o que vai mudar. Datas no formato AAAA-MM-DD; horários de Brasília. "
         "Impressões e CTR de miniatura NÃO existem na YouTube Analytics API: para isso use o CSV do Studio. "
         "Resultados de testes A/B (Testar e comparar) também só aparecem no Studio."
     ),
@@ -30,6 +32,14 @@ def yt() -> YouTube:
     if _yt is None:
         _yt = YouTube()
     return _yt
+
+
+def yt_escrita() -> YouTube:
+    """Mesmo token de escrita dos comentários e do painel (YT_ESCRITA_REFRESH_TOKEN)."""
+    if not os.environ.get("YT_ESCRITA_REFRESH_TOKEN"):
+        raise ToolError("Agendar e editar vídeos precisa da permissão de escrita: rode `python autorizar.py --escrita` e "
+                        "coloque YT_ESCRITA_REFRESH_TOKEN no .env da VPS (README, seção E).")
+    return yt_comentarios()
 
 
 def yt_comentarios() -> YouTube:
@@ -315,6 +325,91 @@ def melhor_dia_para_postar(limite: int = 60) -> list[dict]:
         r = yt().relatorio(pub.isoformat(), fim.isoformat(), "views", filtros=f"video=={v['id']}")
         grupos.setdefault(pub.weekday(), []).append(r[0]["views"] if r else 0)
     return [{"dia": nomes[d], "videos": len(g), "mediana_views_7d": statistics.median(g)} for d, g in sorted(grupos.items())]
+
+
+# ---------------------------------------------------------------- escrita (altera o canal)
+FUSO_BR = dt.timezone(dt.timedelta(hours=-3))  # Brasília não tem mais horário de verão
+_ESCRITA = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+
+
+def _status_mantido(st: dict) -> dict:
+    novo = {"privacyStatus": st.get("privacyStatus"), "selfDeclaredMadeForKids": st.get("selfDeclaredMadeForKids", False)}
+    for k in ("embeddable", "license", "publicStatsViewable", "publishAt"):
+        if k in st:
+            novo[k] = st[k]
+    return novo
+
+
+def _snippet_mantido(sn: dict) -> dict:
+    novo = {"title": sn.get("title", ""), "description": sn.get("description", ""), "tags": sn.get("tags", []),
+            "categoryId": sn.get("categoryId") or "27"}
+    for k in ("defaultLanguage", "defaultAudioLanguage"):
+        if sn.get(k):
+            novo[k] = sn[k]
+    return novo
+
+
+def _resposta(r: dict, antes: dict) -> dict:
+    sn, st = r.get("snippet", {}), r.get("status", {})
+    quando = st.get("publishAt")
+    br = dt.datetime.fromisoformat(quando.replace("Z", "+00:00")).astimezone(FUSO_BR).strftime("%d/%m/%Y %H:%M") if quando else None
+    return {"ok": True, "video_id": r.get("id"), "titulo": sn.get("title"), "descricao": sn.get("description"), "tags": sn.get("tags", []),
+            "visibilidade": st.get("privacyStatus"), "vai_ao_ar_brasilia": br, "titulo_antes": antes.get("title"),
+            "studio": f"https://studio.youtube.com/video/{r.get('id')}/edit"}
+
+
+@mcp.tool(annotations=_ESCRITA, description=(
+    "AGENDA a publicação de um vídeo do canal: ele fica privado e o YouTube o deixa público sozinho na data e hora "
+    "(horário de Brasília). data_hora no formato AAAA-MM-DD HH:MM, pelo menos 15 minutos no futuro. Só funciona em vídeo "
+    "que ainda não foi publicado (privado ou já programado; serve também para mudar a data de um programado). "
+    "Use listar_videos ou videos_agendados para achar o video_id e confirme com o usuário antes de chamar."))
+def agendar_video(video_id: str, data_hora: str) -> dict:
+    try:
+        quando = dt.datetime.fromisoformat(data_hora.strip().replace("T", " ").replace("/", "-"))
+    except ValueError:
+        raise ToolError("Use data_hora no formato AAAA-MM-DD HH:MM (horário de Brasília), ex.: 2026-12-05 18:30.") from None
+    if quando.tzinfo is None:
+        quando = quando.replace(tzinfo=FUSO_BR)
+    if quando < dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=15):
+        raise ToolError("Escolha um horário pelo menos 15 minutos no futuro.")
+    if quando > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=365 * 2):
+        raise ToolError("Data longe demais: o YouTube aceita no máximo uns 2 anos à frente.")
+    y = yt_escrita()
+    v = y.video_para_editar(video_id)
+    sn, st = v["snippet"], v["status"]
+    if st.get("privacyStatus") in ("public", "unlisted") and not st.get("publishAt"):
+        raise ToolError(f"“{sn.get('title')}” já está {'público' if st['privacyStatus'] == 'public' else 'não listado'}. "
+                        "O YouTube só agenda vídeos que ainda não foram ao ar (privados).")
+    novo_st = _status_mantido(st)
+    novo_st.update(privacyStatus="private", publishAt=quando.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return _resposta(y.salvar_video(video_id, _snippet_mantido(sn), novo_st), sn)
+
+
+@mcp.tool(annotations=_ESCRITA, description=(
+    "EDITA título, descrição e/ou tags de um vídeo do canal. Só muda o que for passado; o resto fica igual. "
+    "tags substitui a lista inteira (lista de textos). Título até 100 caracteres, descrição até 5000, sem < ou >. "
+    "Mostre ao usuário o texto final e confirme antes de chamar."))
+def editar_video(video_id: str, titulo: str | None = None, descricao: str | None = None, tags: list[str] | None = None) -> dict:
+    if titulo is None and descricao is None and tags is None:
+        raise ToolError("Diga o que mudar: titulo, descricao ou tags.")
+    y = yt_escrita()
+    v = y.video_para_editar(video_id)
+    sn = _snippet_mantido(v["snippet"])
+    if titulo is not None:
+        titulo = titulo.strip()
+        if not titulo or len(titulo) > 100 or "<" in titulo or ">" in titulo:
+            raise ToolError("O título precisa ter de 1 a 100 caracteres e não pode ter < ou >.")
+        sn["title"] = titulo
+    if descricao is not None:
+        if len(descricao) > 5000 or "<" in descricao or ">" in descricao:
+            raise ToolError("A descrição pode ter até 5000 caracteres e não pode ter < ou >.")
+        sn["description"] = descricao
+    if tags is not None:
+        tags = [t.strip().lstrip("#") for t in tags if t and t.strip()][:30]
+        if sum(len(t) + 2 for t in tags) > 500:
+            raise ToolError("As tags somadas passam de 500 caracteres: tire algumas.")
+        sn["tags"] = tags
+    return _resposta(y.salvar_video(video_id, sn, _status_mantido(v["status"])), v["snippet"])
 
 
 if __name__ == "__main__":
