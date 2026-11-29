@@ -1032,35 +1032,42 @@ $("progSave").onclick = async () => {
   $("progStatus").textContent = salvos + " avaliação(ões) salva(s)" + (ign ? "; " + ign + " não bateram com nenhum vídeo programado." : ".");
   if (salvos){ $("progAnswer").value = ""; await loadEvals(); renderAgenda(); }
 };
+const progAbertos = new Set();
+const DATA_ROTULO = {ok:"dia bom", warn:"dia ok", bad:"dia fraco", neutral:"dia ?"};
 function renderProgramadosDetalhe(box){
   $("progActs").hidden = !(prog && prog.length);
   if (progErr || prog === null || !prog.length){ renderProgramados(box); return; }
   box.textContent = "";
   for (const v of prog){
-    const it = el("div","evitem");
-    const head = el("div","row");
-    const left = el("div"); left.style.minWidth = "0";
-    const id = safeId(v.id);
-    const ttl = el(id ? "a" : "strong", "vtitle", v.titulo); if (id){ ttl.href = "https://studio.youtube.com/video/" + id + "/edit"; ttl.target = "_blank"; ttl.rel = "noopener"; ttl.style.fontWeight = "600"; ttl.style.color = "inherit"; }
-    left.append(ttl, el("div","explain", (v.short ? "Short" : "Vídeo longo") + " · " + v.duracao_s + "s · vai ao ar " + fmtQuando(v.agendado_para) + " (" + faltam(v.agendado_para) + ")"));
-    const pn = preNota(v), av = avalDoVideo(v.id);
-    const chips = el("div","acts");
-    chips.append(el("span","chip " + (pn.total >= 70 ? "" : pn.total >= 50 ? "warn" : "bad"), "pré-nota " + pn.total));
+    const pn = preNota(v), av = avalDoVideo(v.id), cd = conferirDia(v);
+    const det = document.createElement("details"); det.className = "evitem pg";
+    det.open = progAbertos.has(v.id);
+    det.addEventListener("toggle", () => { det.open ? progAbertos.add(v.id) : progAbertos.delete(v.id); });
+    // linha compacta
+    const sum = document.createElement("summary"); sum.className = "pg-sum";
+    const left = el("div","pg-txt");
+    left.append(el("strong","pg-tit", v.titulo), el("span","explain", (v.short ? "Short" : "Longo") + " · " + fmtQuando(v.agendado_para) + " · " + faltam(v.agendado_para)));
+    const chips = el("div","pg-chips");
+    chips.append(el("span","chip " + (pn.total >= 70 ? "" : pn.total >= 50 ? "warn" : "bad"), "pré " + pn.total));
     if (av) chips.append(el("span","chip " + (av.nota >= 70 ? "" : av.nota >= 45 ? "warn" : "bad"), "Claude " + av.nota));
-    head.append(left, chips); it.appendChild(head);
-    const cd = conferirDia(v);
-    const dl = el("div","row"); dl.style.justifyContent = "flex-start"; dl.style.flexWrap = "nowrap"; dl.style.alignItems = "flex-start";
-    dl.append(el("span","chip " + (cd.kind === "ok" ? "" : cd.kind), "data"), el("span","explain", cd.texto)); it.appendChild(dl);
-    const det = document.createElement("details");
-    det.appendChild(el("summary", null, av ? "Ver pré-nota e avaliação do Claude" : "Ver pré-nota"));
-    const ul = el("ul"); pn.itens.forEach(i => ul.appendChild(el("li", null, i.nome + ": " + i.pts + "/" + i.max + " — " + i.obs))); det.appendChild(ul);
-    if (av){ const inner = el("div","md"); renderEvalResult(inner, av, true); det.appendChild(inner); }
-    it.appendChild(det);
+    chips.append(el("span","chip " + (cd.kind === "ok" ? "" : cd.kind), DATA_ROTULO[cd.kind]));
+    sum.append(left, chips); det.appendChild(sum);
+    // detalhes ao expandir
+    const corpo = el("div","pg-body");
+    corpo.appendChild(el("p","explain", (v.short ? "Short" : "Vídeo longo") + " de " + v.duracao_s + "s · vai ao ar " + fmtQuando(v.agendado_para)));
+    const dl = el("div","pg-line"); dl.append(el("strong", null, "Data: "), document.createTextNode(cd.texto)); corpo.appendChild(dl);
+    corpo.appendChild(el("strong", null, "Pré-nota " + pn.total + "/100"));
+    const ul = el("ul"); pn.itens.forEach(x => ul.appendChild(el("li", null, x.nome + ": " + x.pts + "/" + x.max + " — " + x.obs))); corpo.appendChild(ul);
+    if (av){ const inner = el("div","md"); renderEvalResult(inner, av, true); corpo.appendChild(inner); }
     const acts = el("div","acts");
     const b = el("button","btn sm", av ? "Reavaliar no Claude" : "Avaliar no Claude"); b.type = "button";
     b.onclick = () => { copiar(progPrompt([v]), "Pedido copiado. Cole no Claude e traga a resposta de volta aqui."); abrirColagem(); };
-    acts.appendChild(b); it.appendChild(acts);
-    box.appendChild(it);
+    acts.appendChild(b);
+    const id = safeId(v.id);
+    if (id){ const a = el("a","btn sm","Abrir no Studio"); a.href = "https://studio.youtube.com/video/" + id + "/edit"; a.target = "_blank"; a.rel = "noopener"; acts.appendChild(a); }
+    corpo.appendChild(acts);
+    det.appendChild(corpo);
+    box.appendChild(det);
   }
 }
 
