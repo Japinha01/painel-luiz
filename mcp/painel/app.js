@@ -3,6 +3,8 @@
 const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat("pt-BR");
 const fmt1 = new Intl.NumberFormat("pt-BR",{maximumFractionDigits:1});
+// Descrição do canal para os pedidos ao Claude (o painel atende vários canais: nada de tema fixo)
+function canalTexto(){ const c = S.data && S.data.canal && S.data.canal.rows; const nome = c && !Array.isArray(c) && c.canal ? "“" + c.canal + "” " : ""; return "Canal brasileiro " + nome + "(deduza o tema pelos títulos dos vídeos)."; }
 // Duração legível: 45s, 12:08, 1:02:05
 const fmtDur = (s) => { s = Math.round(Number(s) || 0); if (s < 60) return s + "s"; const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = String(s%60).padStart(2,"0"); return h ? h + ":" + String(m).padStart(2,"0") + ":" + x : m + ":" + x; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -219,14 +221,22 @@ function barChart(el, labels, series, opts){
   svg.addEventListener("mouseleave", () => { tip.hidden = true; });
 }
 
+// Eixo Y da retenção: vai até 100% ou, em Shorts que repetem (> 100%), até o maior valor arredondado para cima
+function eixoRetencao(vals){
+  const pico = Math.max(1, ...vals.filter(Number.isFinite));
+  const passo = pico <= 1.5 ? 0.25 : pico <= 3 ? 0.5 : Math.ceil(pico/4);
+  const max = Math.ceil(pico/passo - 1e-9)*passo, marcas = [];
+  for (let i = 0; i*passo <= max + 1e-9; i++) marcas.push(i*passo);
+  return {max, marcas};
+}
 function lineChart(el, pts, opts){
   const W = Math.max(260, el.clientWidth || 600), H = 220, L = 40, R = 10, T = 12, B = 26;
   if (!pts.length){ el.innerHTML = '<div class="empty">Sem dados de retenção para este vídeo ainda.</div>'; return; }
   const iw = W-L-R, ih = H-T-B;
-  const maxY = Math.max(1, ...pts.map(p => p.a));
+  const eixo = eixoRetencao([...pts.map(p => p.a), ...pts.map(p => p.rel || 0)]), maxY = eixo.max;
   const X = (r) => L + r*iw, Y = (v) => T + ih - (v/maxY)*ih;
   let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Curva de retenção">`;
-  for (const t of [0, 0.25, 0.5, 0.75, 1]){ s += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(t)+3}" text-anchor="end">${t*100}%</text>`; }
+  for (const t of eixo.marcas){ s += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(t)+3}" text-anchor="end">${Math.round(t*100)}%</text>`; }
   for (const t of [0, 0.25, 0.5, 0.75, 1]){ const lbl = opts.dur ? fmtDur(t*opts.dur) : (t*100)+"%"; s += `<text x="${X(t)}" y="${H-8}" text-anchor="middle">${esc(lbl)}</text>`; }
   const path = (key) => pts.map((p,i) => (i?"L":"M") + X(p.x).toFixed(1) + " " + Y(p[key]).toFixed(1)).join(" ");
   s += `<path d="${path("a")} L ${X(pts[pts.length-1].x)} ${Y(0)} L ${X(pts[0].x)} ${Y(0)} Z" fill="var(--accent)" fill-opacity=".12"/>`;
@@ -273,9 +283,9 @@ function videosMerged(){
     return {
       id: v.video, titulo: v.titulo || "(sem título)", publicado: v.publicado || "", dur: n(v.duracao_s), short: isShort,
       views, minutos: n(v.estimatedMinutesWatched), durMedia: n(v.averageViewDuration), pct: n(v.averageViewPercentage),
-      inscritos: n(v.subscribersGained), curtidas: n(v.likes), comentarios: n(v.comments), compart: n(v.shares),
+      inscritos: n(v.subscribersGained), curtidas: Math.max(0, n(v.likes)), comentarios: n(v.comments), compart: n(v.shares),
       nota: b.nota != null ? n(b.nota) : null,
-      curtPorMil: views ? n(v.likes)/views*1000 : 0,
+      curtPorMil: views ? Math.max(0, n(v.likes))/views*1000 : 0,
     };
   });
 }
@@ -348,7 +358,7 @@ function renderGeral(){
   if (S.mode === "detalhado"){
     k.appendChild(kpi("Inscritos no período", diarias.length ? (tot.g - tot.l >= 0 ? "+" : "") + fmt.format(tot.g - tot.l) : dash, diarias.length ? fmt.format(tot.g) + " entraram · " + fmt.format(tot.l) + " saíram" : ""));
     k.appendChild(kpi("Views totais", canal ? fmt.format(n(canal.views_totais)) : dash, canal ? fmt.format(n(canal.videos)) + " vídeos publicados" : ""));
-    k.appendChild(kpi("Curtidas e compartilh.", diarias.length ? fmt.format(tot.c) + " · " + fmt.format(tot.s) : dash, "no período"));
+    k.appendChild(kpi("Curtidas e compartilh.", diarias.length ? fmt.format(Math.max(0, tot.c)) + " · " + fmt.format(Math.max(0, tot.s)) : dash, "no período"));
   } else {
     k.appendChild(kpi("Vídeos publicados", canal ? fmt.format(n(canal.videos)) : dash, canal ? fmt.format(n(canal.views_totais)) + " views desde o início" : ""));
   }
@@ -595,7 +605,7 @@ function buildRecs(){
   const search = f.find(x => x.insightTrafficSourceType === "YT_SEARCH");
   if (totF && search) recs.push({k:"", tag:"busca", t:"A busca já traz " + fmt1.format(n(search.views)/totF*100) + "% das views", d:"Títulos com a pergunta exata que as pessoas digitam (“quanto…”, “como…”, “vale a pena…”) ajudam a aparecer na busca, que traz views por mais tempo que o feed."});
   const shortsSrc = f.find(x => x.insightTrafficSourceType === "SHORTS");
-  if (totF && shortsSrc && n(shortsSrc.views)/totF > 0.6) recs.push({k:"warn", tag:"dependência", t:"Mais da metade das views vem do feed de Shorts", d:"O feed muda rápido. Playlists por tema (MEI, Imposto de Renda, Reforma Tributária…) fazem quem chegou por um Short assistir outros vídeos."});
+  if (totF && shortsSrc && n(shortsSrc.views)/totF > 0.6) recs.push({k:"warn", tag:"dependência", t:"Mais da metade das views vem do feed de Shorts", d:"O feed muda rápido. Playlists por tema (uma para cada assunto que mais aparece nos seus vídeos) fazem quem chegou por um Short assistir outros vídeos."});
   const sloppy = vids.filter(v => /^[a-zà-ú]/.test(v.titulo) || /\breels\b/i.test(v.titulo));
   if (sloppy.length) recs.push({k:"warn", tag:"títulos", t:sloppy.length + " título" + (sloppy.length>1?"s parecem":" parece") + " rascunho", d:"Ex.: “" + sloppy.slice(0,2).map(v=>v.titulo).join("”, “") + "”. Começar com maiúscula e tirar palavras como “reels” deixa o título com cara de profissional e ajuda o clique."});
   const dupes = {}; vids.forEach(v => { const k = v.titulo.toLowerCase().replace(/#\S+/g,"").replace(/[^a-z0-9à-ú ]/g,"").replace(/\s+/g," ").trim().slice(0,30); (dupes[k] = dupes[k] || []).push(v); });
@@ -604,7 +614,7 @@ function buildRecs(){
   const d = asArr(S.data.dia.rows).filter(x => n(x.videos) >= 2).sort((a,b) => n(b.mediana_views_7d) - n(a.mediana_views_7d));
   if (d[0]) recs.push({k:"", tag:"agenda", t:"Melhor dia até agora: " + d[0].dia, d:"Mediana de " + fmt.format(n(d[0].mediana_views_7d)) + " views na primeira semana (" + d[0].videos + " vídeos). Ainda são poucos vídeos, então vale testar mais antes de fixar o dia."});
   const diar = asArr(S.data.diarias.rows); const subs = diar.reduce((a,x)=>a+n(x.subscribersGained),0), views = diar.reduce((a,x)=>a+n(x.views),0);
-  if (views >= 200 && subs/views*1000 < 2) recs.push({k:"bad", tag:"inscrição", t:"Quase nenhuma view vira inscrito", d:fmt.format(subs) + " inscrito(s) em " + fmt.format(views) + " views. Peça a inscrição dizendo o que a pessoa ganha (“toda semana um imposto explicado em 1 minuto”)."});
+  if (views >= 200 && subs/views*1000 < 2) recs.push({k:"bad", tag:"inscrição", t:"Quase nenhuma view vira inscrito", d:fmt.format(subs) + " inscrito(s) em " + fmt.format(views) + " views. Peça a inscrição dizendo o que a pessoa ganha ao se inscrever (por exemplo, “todo dia um vídeo novo como este”)."});
   return recs;
 }
 function renderRecs(){
@@ -731,10 +741,10 @@ function estilo(level){
     : "Faça uma ANÁLISE COMPLETA: títulos curtos, tópicos, números do canal justificando cada ponto, padrões entre vídeos (tema, duração, título, tipo) e um plano priorizado no fim.";
 }
 function promptConector(q, level){
-  return "Use o conector Youtube MCP para olhar o canal (últimos " + S.days + " dias, e a curva de retenção dos vídeos que precisar). Canal brasileiro de finanças e contabilidade; responda em português.\n\n" + q + "\n\n" + estilo(level) + " Quando sugerir vídeos novos, dê o título pronto e a primeira frase (o gancho).";
+  return "Use o conector Youtube MCP para olhar o canal (últimos " + S.days + " dias, e a curva de retenção dos vídeos que precisar). " + canalTexto() + " Responda em português.\n\n" + q + "\n\n" + estilo(level) + " Quando sugerir vídeos novos, dê o título pronto e a primeira frase (o gancho).";
 }
 function promptComDados(q, level){
-  return "Você é consultor de crescimento de canais do YouTube. Canal brasileiro de finanças e contabilidade; responda em português.\n" + estilo(level) +
+  return "Você é consultor de crescimento de canais do YouTube. " + canalTexto() + " Responda em português.\n" + estilo(level) +
     "\nUse só os números abaixo; não invente métricas. Impressões e CTR de miniatura não estão disponíveis. 'pct_assistida' é a % média do vídeo assistida; 'nota' vai de 0 a 100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views).\n\nDADOS DO CANAL (JSON, últimos " + S.days + " dias):\n" + snapshot() + "\n\nPERGUNTA: " + q;
 }
 async function copiar(texto, ok){
@@ -822,7 +832,7 @@ function calibration(){
 }
 function evalPrompt(){
   const title = $("evTitle").value.trim(), script = $("evScript").value.trim(), cal = calibration();
-  return "Você avalia vídeos ANTES de serem publicados num canal brasileiro de YouTube sobre finanças e contabilidade. Seja direto e específico, em português do Brasil.\n\n" +
+  return "Você avalia vídeos ANTES de serem publicados num canal de YouTube. " + canalTexto() + " Seja direto e específico, em português do Brasil.\n\n" +
     "VÍDEO A AVALIAR\nFormato: " + (evShort ? "Short" : "vídeo longo") + (evDur ? " · duração " + evDur + "s" : "") + "\nTítulo planejado: " + (title || "(sem título)") + "\nRoteiro/fala:\n" + (script || "(não informado)") + "\n" +
     (frames.length ? "Imagem anexada: quadros do vídeo nos segundos " + frames.map(f => f.t).join(", ") + " (os primeiros mostram o gancho).\n" : "Sem imagens do vídeo.\n") +
     "\nHISTÓRICO DO CANAL (últimos " + S.days + " dias):\n" + snapshot() +
@@ -1134,7 +1144,7 @@ function avalDoVideo(id){ return evals.filter(e => e.video_id === id).sort((a,b)
 function progPrompt(lista){
   const cal = calibration();
   const itens = lista.map(v => ({id:v.id, titulo:v.titulo, formato: v.short ? "Short" : "vídeo longo", duracao_s:v.duracao_s, descricao:v.descricao || "", tags:v.tags || [], vai_ao_ar: fmtQuando(v.agendado_para), conferencia_do_dia: conferirDia(v).texto}));
-  return "Você avalia vídeos JÁ PROGRAMADOS (ainda não publicados) de um canal brasileiro de YouTube sobre finanças e contabilidade. Seja direto e específico, em português do Brasil. Você não vê o vídeo: avalie pelo título, descrição, tags, formato, duração e data, comparando com o histórico do canal.\n\n" +
+  return "Você avalia vídeos JÁ PROGRAMADOS (ainda não publicados) de um canal de YouTube. " + canalTexto() + " Seja direto e específico, em português do Brasil. Você não vê o vídeo: avalie pelo título, descrição, tags, formato, duração e data, comparando com o histórico do canal.\n\n" +
     "VÍDEOS PROGRAMADOS:\n" + JSON.stringify(itens) +
     "\n\nHISTÓRICO DO CANAL (últimos " + S.days + " dias):\n" + snapshot() +
     "\n\nAPRENDIZADO COM AVALIAÇÕES ANTERIORES:\n" + cal.text + (cal.list.length ? "\n" + JSON.stringify(cal.list) : "") +
@@ -1335,7 +1345,7 @@ function renderCmDetalhe(){
   ta.style.cssText = "border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0;width:100%";
   const acts = el("div","acts");
   const sug = el("button","btn sm","Sugerir resposta no Claude"); sug.type = "button";
-  sug.onclick = () => abrirClaude("Sugira 3 respostas curtas, simpáticas e úteis (estilo do canal, em português) para este comentário no vídeo “" + (c.video_titulo || "") + "”:\n\n“" + c.texto.slice(0, 1500) + "”" + (asArr(c.respostas).length ? "\n\nRespostas já feitas: " + asArr(c.respostas).map(r => r.autor + ": " + r.texto).join(" | ").slice(0, 1500) : "") + "\n\nSe a pergunta for sobre imposto ou contabilidade, responda certo mas sem prometer nada que dependa do caso de cada um.", "simples");
+  sug.onclick = () => abrirClaude("Sugira 3 respostas curtas, simpáticas e úteis (estilo do canal, em português) para este comentário no vídeo “" + (c.video_titulo || "") + "”:\n\n“" + c.texto.slice(0, 1500) + "”" + (asArr(c.respostas).length ? "\n\nRespostas já feitas: " + asArr(c.respostas).map(r => r.autor + ": " + r.texto).join(" | ").slice(0, 1500) : "") + "\n\nSe a pergunta for técnica, responda certo mas sem prometer nada que dependa do caso de cada um.", "simples");
   if (podeComentar && c.pode_responder !== false){
     const env = el("button","btn primary sm","Responder"); env.type = "button";
     env.onclick = async () => {
@@ -1675,10 +1685,10 @@ function multiLineChart(elm, series){
   const W = Math.max(260, elm.clientWidth || 600), H = 260, L = 40, R = 10, T = 12, B = 26;
   if (!series.length){ elm.innerHTML = '<div class="empty">Escolha vídeos para comparar.</div>'; return; }
   const iw = W-L-R, ih = H-T-B;
-  const maxY = Math.max(1, ...series.flatMap(s => s.pts.map(p => p.a)));
+  const eixo = eixoRetencao(series.flatMap(s => s.pts.map(p => p.a))), maxY = eixo.max;
   const X = (r) => L + r*iw, Y = (v) => T + ih - (v/maxY)*ih;
   let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Comparação de retenção">`;
-  for (const t of [0, 0.25, 0.5, 0.75, 1]){ s += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(t)+3}" text-anchor="end">${t*100}%</text>`; }
+  for (const t of eixo.marcas){ s += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(t)+3}" text-anchor="end">${Math.round(t*100)}%</text>`; }
   for (const t of [0, 0.25, 0.5, 0.75, 1]) s += `<text x="${X(t)}" y="${H-8}" text-anchor="middle">${t*100}%</text>`;
   for (const se of series){
     const d = se.pts.map((p,i) => (i?"L":"M") + X(p.x).toFixed(1) + " " + Y(p.a).toFixed(1)).join(" ");
