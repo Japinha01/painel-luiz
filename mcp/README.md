@@ -89,9 +89,9 @@ Na aba **Antes de postar**: o site monta o pedido de avaliação (com o históri
 
 Ver os vídeos programados já funciona com a autorização de leitura. A aba Comentários (até para só ler), responder ou apagar comentários e enviar vídeos ficam desligados até você fazer isto — o Google exige a permissão de comentários até para listar:
 
-1. No Google Cloud do projeto, em **Tela de consentimento OAuth → Acesso a dados**, adicione os escopos `https://www.googleapis.com/auth/youtube.upload` e `https://www.googleapis.com/auth/youtube.force-ssl`.
+1. No Google Cloud do projeto, em **Tela de consentimento OAuth → Acesso a dados**, adicione os escopos `https://www.googleapis.com/auth/youtube.upload`, `https://www.googleapis.com/auth/youtube.force-ssl` e `https://www.googleapis.com/auth/drive.readonly` (este último deixa o Claude pegar vídeos de uma pasta do Drive com `videos_no_drive` + `enviar_video`). Em **APIs e serviços → Biblioteca**, ative também a **Google Drive API**.
 2. No seu PC, na pasta do projeto: `python autorizar.py --escrita` → entre com a conta do canal e aceite.
-3. Na VPS, acrescente a linha que ele mostrar (`YT_ESCRITA_REFRESH_TOKEN=...`) em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-painel`.
+3. Na VPS, acrescente (ou troque) a linha que ele mostrar (`YT_ESCRITA_REFRESH_TOKEN=...`) em `/opt/youtube-mcp/.env` e rode `systemctl restart youtube-mcp youtube-painel`.
 
 “Apagar” um comentário de outra pessoa o rejeita na moderação (ele some do vídeo); um comentário do próprio canal é apagado de vez.
 
@@ -135,7 +135,8 @@ Ver os vídeos programados já funciona com a autorização de leitura. A aba Co
 | `perfil_do_publico` | Idade, gênero, países, cidades (com estado), aparelhos, onde assistem, termos de busca |
 | `agendar_video` | **Altera o canal:** programa um vídeo privado para ir ao ar numa data e hora de Brasília |
 | `editar_video` | **Altera o canal:** muda título, descrição e/ou tags de um vídeo |
-| `enviar_video` | **Altera o canal:** sobe um vídeo novo a partir de um **link** (Google Drive com "Qualquer pessoa com o link", Dropbox ou link direto). Entra privado ou programado. Usa a mesma fila e o mesmo limite diário do "Enviar vídeo" do site |
+| `videos_no_drive` | Lista os vídeos de uma pasta do Google Drive da conta do canal (nome, tamanho, duração, se parece Short) |
+| `enviar_video` | **Altera o canal:** sobe um vídeo novo de um arquivo do Drive da conta do canal (`drive_id`, sem precisar compartilhar) ou de um **link** público (Drive, Dropbox ou link direto). Entra privado ou programado. Usa a mesma fila e o mesmo limite diário do "Enviar vídeo" do site |
 | `envios_recentes` | Últimos envios (site e Claude), com situação, link do Studio e quantos envios ainda cabem hoje |
 | `metricas_diarias` | Views, minutos, duração média, inscritos +/−, curtidas, compart. por dia |
 | `metricas_por_video` | Tudo por vídeo no período, incluindo % média assistida |

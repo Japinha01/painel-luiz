@@ -25,8 +25,8 @@ mcp = MCPServer(
     name="youtube-metricas",
     instructions=(
         "Ferramentas para o canal do YouTube autorizado. Quase todas só leem; enviar_video, agendar_video e editar_video ALTERAM o canal: "
-        "antes de chamar, confirme com o usuário o vídeo (título) e o que vai mudar. enviar_video recebe um LINK do arquivo "
-        "(Google Drive com 'qualquer pessoa com o link', Dropbox ou link direto), não o arquivo em si. Datas no formato AAAA-MM-DD; horários de Brasília. "
+        "antes de chamar, confirme com o usuário o vídeo (título) e o que vai mudar. Para enviar vídeo: ache o arquivo com "
+        "videos_no_drive (pasta do Drive da conta do canal) e passe o drive_id ao enviar_video; ou passe um link público em url. Datas no formato AAAA-MM-DD; horários de Brasília. "
         "Impressões e CTR de miniatura NÃO existem na YouTube Analytics API: para isso use o CSV do Studio. "
         "Resultados de testes A/B (Testar e comparar) também só aparecem no Studio."
     ),
@@ -491,13 +491,15 @@ class _Redirecionar(urllib.request.HTTPRedirectHandler):
 _baixador = urllib.request.build_opener(_Redirecionar)
 
 
-def _baixar(url: str, destino) -> tuple[str, int]:
+def _baixar(url: str, destino, cab: dict | None = None) -> tuple[str, int]:
     """Baixa o vídeo para destino. Devolve (tipo, tamanho)."""
     _endereco_publico(url)
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (youtube-mcp)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (youtube-mcp)", **(cab or {})})
     try:
         r = _baixador.open(req, timeout=60)
     except urllib.error.HTTPError as e:
+        if cab:
+            raise ToolError(f"O Google Drive respondeu {e.code} ao baixar o arquivo.") from None
         raise ToolError(f"O link respondeu {e.code}. Confira se ele está aberto para qualquer pessoa.") from None
     except urllib.error.URLError as e:
         raise ToolError(f"Não consegui abrir o link: {e.reason}") from None
@@ -531,6 +533,73 @@ def _baixar(url: str, destino) -> tuple[str, int]:
     return tipo, total
 
 
+DRIVE_API = "https://www.googleapis.com/drive/v3"
+_RE_DRIVE_ID = re.compile(r"^[A-Za-z0-9_-]{10,200}$")
+
+
+def _drive_id(texto: str) -> str | None:
+    """Aceita o ID ou um link do Drive (arquivo ou pasta)."""
+    texto = (texto or "").strip()
+    if _RE_DRIVE_ID.match(texto):
+        return texto
+    u = urllib.parse.urlparse(texto)
+    if (u.hostname or "").lower() in ("drive.google.com", "docs.google.com", "drive.usercontent.google.com"):
+        m = re.search(r"/(?:d|folders)/([A-Za-z0-9_-]{10,})", u.path)
+        if m:
+            return m.group(1)
+        return (urllib.parse.parse_qs(u.query).get("id") or [None])[0]
+    return None
+
+
+def _drive(caminho: str, params: dict) -> dict:
+    try:
+        return yt_escrita()._get(f"{DRIVE_API}/{caminho}", {"supportsAllDrives": "true", **params})
+    except ToolError as e:
+        msg = str(e)
+        if "403" in msg and ("insufficient" in msg.lower() or "scope" in msg.lower()):
+            raise ToolError("Falta a permissão de ler o Drive: rode de novo `python autorizar.py --escrita`, troque "
+                            "YT_ESCRITA_REFRESH_TOKEN no .env da VPS e reinicie (README, seção E).") from None
+        if "has not been used" in msg or "is disabled" in msg:
+            raise ToolError("A Google Drive API está desligada no projeto do Google Cloud: ative em APIs e serviços → "
+                            "Biblioteca → Google Drive API (README, seção E).") from None
+        if "404" in msg:
+            raise ToolError("Arquivo ou pasta do Drive não encontrado nesta conta Google (o canal precisa ter acesso).") from None
+        raise
+
+
+_CAMPOS_DRIVE = "id,name,mimeType,size,modifiedTime,videoMediaMetadata(durationMillis,width,height),webViewLink"
+
+
+def _arquivo_drive(f: dict) -> dict:
+    meta = f.get("videoMediaMetadata") or {}
+    dur = int(meta.get("durationMillis") or 0) // 1000
+    out = {"drive_id": f["id"], "nome": f.get("name"), "tamanho_mb": round(int(f.get("size") or 0) / 1048576, 1),
+           "modificado_em": f.get("modifiedTime"), "link": f.get("webViewLink")}
+    if dur:
+        out["duracao_s"] = dur
+        out["parece_short"] = dur <= 180 and int(meta.get("height") or 0) >= int(meta.get("width") or 0)
+    return out
+
+
+@mcp.tool(description=(
+    "Lista os vídeos de uma pasta do Google Drive da conta do canal (pasta = link ou ID da pasta; sem pasta, os vídeos "
+    "mais recentes do Drive todo; busca = trecho do nome). Devolve drive_id, nome, tamanho, duração e se parece Short. "
+    "Use o drive_id no enviar_video. Só leitura."))
+def videos_no_drive(pasta: str | None = None, busca: str | None = None, limite: int = 30) -> list[dict]:
+    filtro = ["mimeType contains 'video/'", "trashed = false"]
+    if pasta:
+        pid = _drive_id(pasta)
+        if not pid:
+            raise ToolError("Não reconheci a pasta: mande o link da pasta do Drive ou o ID dela.")
+        filtro.append(f"'{pid}' in parents")
+    if busca:
+        filtro.append("name contains '" + busca.replace("\\", "").replace("'", "\\'")[:100] + "'")
+    d = _drive("files", {"q": " and ".join(filtro), "orderBy": "modifiedTime desc", "pageSize": max(1, min(limite, 100)),
+                         "includeItemsFromAllDrives": "true", "corpora": "allDrives",
+                         "fields": f"files({_CAMPOS_DRIVE})"})
+    return [_arquivo_drive(f) for f in d.get("files", [])]
+
+
 def _envio_resumo(x: dict) -> dict:
     quando = x.get("publicar_em")
     br = dt.datetime.fromisoformat(quando.replace("Z", "+00:00")).astimezone(FUSO_BR).strftime("%d/%m/%Y %H:%M") if quando else None
@@ -542,10 +611,10 @@ def _envio_resumo(x: dict) -> dict:
     return {k: v for k, v in out.items() if v is not None}
 
 
-def _trabalho_envio(item: dict, url: str, caminho) -> None:
+def _trabalho_envio(item: dict, url: str, caminho, cab: dict | None = None) -> None:
     p = _painel()
     try:
-        tipo, tam = _baixar(url, caminho)
+        tipo, tam = _baixar(url, caminho, cab)
     except Exception as e:  # noqa: BLE001 - a mensagem vai para quem pediu
         p._marcar(item["id"], status="erro", erro=str(e)[:500], terminado_em=p.agora_iso())
         caminho.unlink(missing_ok=True)
@@ -555,13 +624,17 @@ def _trabalho_envio(item: dict, url: str, caminho) -> None:
 
 
 @mcp.tool(annotations=_ENVIO, description=(
-    "ENVIA (sobe) um vídeo novo para o canal a partir de um LINK do arquivo: Google Drive compartilhado como "
-    "'Qualquer pessoa com o link', Dropbox ou link direto para o .mp4/.mov. O vídeo entra PRIVADO; com data_hora "
-    "(AAAA-MM-DD HH:MM, Brasília, pelo menos 15 min no futuro) ele fica programado e vai ao ar sozinho. "
-    "Título até 100 caracteres, descrição até 5000, sem < ou >; tags é uma lista de textos. Usa a mesma fila e o mesmo "
-    "limite diário do 'Enviar vídeo' do site. Confirme com o usuário título, descrição, tags e data antes de chamar. "
+    "ENVIA (sobe) um vídeo novo para o canal. De onde vem o arquivo: drive_id (de videos_no_drive, ou link do arquivo "
+    "no Drive da conta do canal; não precisa compartilhar) OU url (link público: Drive com 'Qualquer pessoa com o link', "
+    "Dropbox ou link direto para o .mp4/.mov). O vídeo entra PRIVADO; com data_hora (AAAA-MM-DD HH:MM, Brasília, pelo "
+    "menos 15 min no futuro) ele fica programado e vai ao ar sozinho. Título até 100 caracteres, descrição até 5000, "
+    "sem < ou >; tags é uma lista de textos. Usa a mesma fila e o mesmo limite diário do 'Enviar vídeo' do site. "
+    "Confirme com o usuário o arquivo, título, descrição, tags e data antes de chamar. "
     "Se a resposta vier com situacao 'baixando' ou 'enviando', acompanhe com envios_recentes."))
-def enviar_video(url: str, titulo: str, descricao: str = "", tags: list[str] | None = None, data_hora: str | None = None) -> dict:
+def enviar_video(titulo: str, drive_id: str | None = None, url: str | None = None, descricao: str = "",
+                 tags: list[str] | None = None, data_hora: str | None = None) -> dict:
+    if bool(drive_id) == bool(url):
+        raise ToolError("Passe drive_id (arquivo do Drive) ou url (link público), um dos dois.")
     titulo = _titulo_ok(titulo)
     descricao = _descricao_ok(descricao or "")
     tags = _tags_ok(tags or [])
@@ -574,9 +647,23 @@ def enviar_video(url: str, titulo: str, descricao: str = "", tags: list[str] | N
     if usados >= p.LIMITE_ENVIOS_DIA:
         raise ToolError(f"Limite de {p.LIMITE_ENVIOS_DIA} envios por dia atingido. Libera de novo às "
                         f"{renova.astimezone(FUSO_BR):%H:%M} (Brasília). Dá para enviar pelo YouTube Studio.")
-    link = _link_direto(url)
-    _endereco_publico(link)
-    nome_arq = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])[:120] or "link"
+    cab = None
+    if drive_id:
+        fid = _drive_id(drive_id)
+        if not fid:
+            raise ToolError("Não reconheci o arquivo do Drive: use o drive_id do videos_no_drive ou o link do arquivo.")
+        f = _drive(f"files/{fid}", {"fields": _CAMPOS_DRIVE})
+        if not (f.get("mimeType") or "").startswith("video/"):
+            raise ToolError(f"“{f.get('name')}” não é um vídeo no Drive ({f.get('mimeType')}).")
+        if int(f.get("size") or 0) > MAX_BAIXAR:
+            raise ToolError("O vídeo passa de 4 GB.")
+        link = f"{DRIVE_API}/files/{fid}?alt=media&supportsAllDrives=true"
+        cab = {"Authorization": f"Bearer {yt_escrita()._access_token()}"}
+        nome_arq = (f.get("name") or "drive")[:120]
+    else:
+        link = _link_direto(url)
+        _endereco_publico(link)
+        nome_arq = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])[:120] or "link"
     item = {"id": p.novo_id(), "autor": "Claude (conector)", "origem": "mcp", "criado_em": p.agora_iso(), "titulo": titulo,
             "descricao": descricao, "tags": tags, "publicar_em": publicar, "arquivo": nome_arq, "tamanho": 0,
             "status": "baixando", "video_id": None}
@@ -585,7 +672,7 @@ def enviar_video(url: str, titulo: str, descricao: str = "", tags: list[str] | N
     caminho = pasta / f"{item['id']}.bin"
     p.alterar("agendamentos.json", [], lambda l: l.append(item))
     p.registrar("Claude (conector)", "enviou vídeo", titulo + (f" (programado para {publicar})" if publicar else ""))
-    t = threading.Thread(target=_trabalho_envio, args=(item, link, caminho), daemon=True)
+    t = threading.Thread(target=_trabalho_envio, args=(item, link, caminho, cab), daemon=True)
     t.start()
     t.join(_ESPERA_SEG)
     atual = next((x for x in p.ler("agendamentos.json", []) if x["id"] == item["id"]), item)

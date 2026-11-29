@@ -3,7 +3,7 @@ do Google do canal e autoriza só leitura. Grava token.json ao lado deste arquiv
 
     python autorizar.py           -> leitura das métricas (MCP e painel)
     python autorizar.py --escrita -> permissão de ESCRITA do site do painel: enviar/agendar vídeos
-                                     e responder/apagar comentários (--upload também funciona)
+                                     e responder/apagar comentários; ler vídeos do Drive para enviar (--upload também funciona)
 """
 import json, secrets, sys, threading, time, urllib.parse, webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -12,7 +12,8 @@ from comum import ESCOPOS, TOKEN, ler_cliente, post_form
 PORTA = 8765
 UPLOAD = "--upload" in sys.argv or "--escrita" in sys.argv
 if UPLOAD:
-    ESCOPOS = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.force-ssl"]
+    ESCOPOS = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.force-ssl",
+               "https://www.googleapis.com/auth/drive.readonly"]  # Drive: o MCP pega vídeos de uma pasta para enviar
 cli = ler_cliente()
 estado = secrets.token_urlsafe(16)
 redirect = f"http://127.0.0.1:{PORTA}/"
@@ -72,7 +73,7 @@ if UPLOAD:
     print("\nPermissão de escrita autorizada. Na VPS, acrescente esta linha em /opt/youtube-mcp/.env")
     print("(se já existir uma linha YT_UPLOAD_REFRESH_TOKEN, pode apagá-la):")
     print("  YT_ESCRITA_REFRESH_TOKEN=" + t["refresh_token"])
-    print("e rode: systemctl restart youtube-painel")
+    print("e rode: systemctl restart youtube-mcp youtube-painel")
     raise SystemExit(0)
 TOKEN.write_text(json.dumps({"refresh_token": t["refresh_token"], "access_token": t["access_token"],
                              "expira_em": time.time() + int(t.get("expires_in", 3600))}, indent=2))
