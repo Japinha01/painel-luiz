@@ -117,10 +117,21 @@ def _coment(c: dict) -> dict:
             "publicado": s.get("publishedAt")}
 
 
-@mcp.tool(description="Comentários mais recentes do canal (ou de um vídeo, com video_id), cada um com as respostas, o vídeo e se o canal já respondeu. Só leitura.")
+@mcp.tool(description="Comentários mais recentes do canal (ou de um vídeo, com video_id), cada um com as respostas, o vídeo, se o canal já respondeu e a situação na moderação (publicado, em análise ou possível spam). Só leitura.")
 def comentarios_recentes(limite: int = 50, video_id: str | None = None) -> list[dict]:
     canal_id = yt().canal()["id"]
-    threads = yt_comentarios().comentarios(video_id, max(1, min(limite, 500)))
+    limite = max(1, min(limite, 500))
+    threads = []
+    for situacao, rotulo in (("published", "publicado"), ("heldForReview", "em_analise"), ("likelySpam", "possivel_spam")):
+        try:
+            lote = yt_comentarios().comentarios(video_id, limite if situacao == "published" else 100, situacao)
+        except ToolError:
+            if situacao == "published":
+                raise
+            continue  # moderação indisponível: segue só com os públicos
+        for t in lote:
+            t["_moderacao"] = rotulo
+        threads += lote
     titulos = _titulos(list({t["snippet"].get("videoId") for t in threads if t["snippet"].get("videoId")}))
     out = []
     for t in threads:
@@ -130,9 +141,9 @@ def comentarios_recentes(limite: int = 50, video_id: str | None = None) -> list[
         vid = sn.get("videoId")
         out.append({**top, "video_id": vid, "video_titulo": titulos.get(vid, {}).get("titulo", ""),
                     "respostas_total": sn.get("totalReplyCount", 0), "respostas": resp, "pode_responder": sn.get("canReply", False),
-                    "do_canal": top["autor_canal_id"] == canal_id,
+                    "do_canal": top["autor_canal_id"] == canal_id, "moderacao": t.get("_moderacao", "publicado"),
                     "respondido_pelo_canal": any(r["autor_canal_id"] == canal_id for r in resp)})
-    return out
+    return sorted(out, key=lambda c: c.get("publicado") or "", reverse=True)
 
 
 @mcp.tool(description="Métricas do canal dia a dia: views, minutos assistidos, duração média, inscritos ganhos e perdidos, curtidas e compartilhamentos. Padrão: últimos 28 dias.")

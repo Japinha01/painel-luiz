@@ -89,9 +89,12 @@ class YouTube:
             out += d.get("items", [])
         return out
 
-    def comentarios(self, video_id: str | None = None, limite: int = 100) -> list[dict]:
-        """Conversas de comentários (comentário + respostas), das mais novas para as mais antigas."""
+    def comentarios(self, video_id: str | None = None, limite: int = 100, moderacao: str = "published") -> list[dict]:
+        """Conversas de comentários (comentário + respostas), das mais novas para as mais antigas.
+        moderacao: published (públicos), heldForReview (em análise) ou likelySpam (possível spam)."""
         p = {"part": "snippet,replies", "maxResults": 100, "order": "time", "textFormat": "plainText"}
+        if moderacao != "published":
+            p["moderationStatus"] = moderacao
         if video_id:
             p["videoId"] = video_id
         else:

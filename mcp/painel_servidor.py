@@ -594,12 +594,12 @@ class Painel(BaseHTTPRequestHandler):
 
     # ---- comentários (responder e ocultar exigem YT_ESCRITA_REFRESH_TOKEN)
     def comentarios(self, metodo, resto):
-        if metodo != "POST" or len(resto) != 1 or resto[0] not in ("responder", "remover"):
+        if metodo != "POST" or len(resto) != 1 or resto[0] not in ("responder", "remover", "moderar"):
             raise ErroHTTP(404, "Não encontrado.")
         if not comentarios_configurado():
             raise ErroHTTP(503, "Responder e apagar comentários ainda não foi liberado na VPS (README, seção E).")
         d = self.corpo_json()
-        cid = d.get("id") if resto[0] == "remover" else d.get("parent_id")
+        cid = d.get("parent_id") if resto[0] == "responder" else d.get("id")
         if not isinstance(cid, str) or not RE_COMENT.match(cid):
             raise ErroHTTP(400, "Comentário inválido.")
         if resto[0] == "responder":
@@ -609,6 +609,13 @@ class Painel(BaseHTTPRequestHandler):
             r = google_escrita("POST", "comments", {"part": "snippet"}, {"snippet": {"parentId": cid, "textOriginal": texto}})
             esquecer_comentarios()
             return self.responder(200, {"ok": True, "id": r.get("id")})
+        if resto[0] == "moderar":
+            acao = {"aprovar": "published", "rejeitar": "rejected"}.get(d.get("acao"))
+            if not acao:
+                raise ErroHTTP(400, "Ação inválida.")
+            google_escrita("POST", "comments/setModerationStatus", {"id": cid, "moderationStatus": acao})
+            esquecer_comentarios()
+            return self.responder(200, {"ok": True})
         if d.get("do_canal"):
             google_escrita("DELETE", "comments", {"id": cid})  # comentário do próprio canal: apaga de vez
         else:
