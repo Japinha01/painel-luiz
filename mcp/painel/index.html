@@ -47,6 +47,9 @@ header.top{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-con
 :root[data-theme="dark"] .seg button[aria-pressed="true"]{color:#06140f}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .seg button[aria-pressed="true"]{color:#06140f}}
 select{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.per-custom{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;color:var(--muted);font-size:.9rem}
+.per-custom[hidden]{display:none}
+.per-custom input[type=date]{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:5px 10px;font:inherit;color:var(--ink);min-width:0}
 .btn{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 14px;cursor:pointer;font-weight:500}
 .btn:hover{border-color:var(--accent)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -367,7 +370,18 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
         <option value="7">Últimos 7 dias</option>
         <option value="28" selected>Últimos 28 dias</option>
         <option value="90">Últimos 90 dias</option>
+        <option value="365">Últimos 12 meses</option>
+        <option value="mes">Este mês</option>
+        <option value="mesant">Mês passado</option>
+        <option value="ano">Este ano</option>
+        <option value="anoant">Ano passado</option>
+        <option value="tudo">Todo o período</option>
+        <option value="custom">Personalizado…</option>
       </select>
+      <span class="per-custom" id="periodCustom" hidden>
+        <input type="date" id="perIni" aria-label="Data inicial"> a <input type="date" id="perFim" aria-label="Data final">
+        <button class="btn" id="perOk" type="button">Aplicar</button>
+      </span>
       <button class="btn" id="refresh">Atualizar</button>
       <button class="who" id="who" type="button" title="Minha senha"></button>
       <button class="btn" id="opiniaoBtn" type="button">Dar opinião</button>

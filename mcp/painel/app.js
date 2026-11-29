@@ -26,7 +26,9 @@ const DAYS = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
 const S = {
   mode: store.get("bc.mode","simples"),
   tab: store.get("bc.tab","geral"),
-  days: Number(store.get("bc.days","28")) || 28,
+  per: store.get("bc.per", store.get("bc.days","28")) || "28",
+  ini: store.get("bc.ini",""), fimC: store.get("bc.fim",""), criado: store.get("bc.criado",""),
+  days: 28,
   ans: "simples",
   data: {}, // key -> {status, rows, err, at}
 };
@@ -34,6 +36,47 @@ const KEYS = ["canal","videos","diarias","porVideo","melhores","tipos","fontes",
 KEYS.forEach(k => S.data[k] = {status:"loading", rows:null, err:null, at:null});
 
 function dateStr(d){ return d.toISOString().slice(0,10); }
+// Período escolhido no topo: últimos N dias, este mês, mês passado, este ano, ano passado, todo o período ou personalizado.
+// O YouTube fecha os números com ~1 dia de atraso, então o fim é sempre no máximo ontem.
+const PER_OK = ["7","28","90","365","mes","mesant","ano","anoant","tudo","custom"];
+function periodo(){
+  const ontem = new Date(Date.now() - 86400000), hoje = dateStr(ontem);
+  const y = ontem.getUTCFullYear(), m = ontem.getUTCMonth();
+  const d = (a, b, c) => dateStr(new Date(Date.UTC(a, b, c)));
+  const nomeMes = (a, b) => new Date(Date.UTC(a, b, 15)).toLocaleDateString("pt-BR", {month:"long", year:"numeric", timeZone:"UTC"});
+  const br = (x) => x.split("-").reverse().join("/");
+  let inicio, fim = hoje, rotulo;
+  switch (S.per){
+    case "mes": inicio = d(y, m, 1); rotulo = nomeMes(y, m) + " (até ontem)"; break;
+    case "mesant": inicio = d(y, m-1, 1); fim = d(y, m, 0); rotulo = nomeMes(y, m-1); break;
+    case "ano": inicio = d(y, 0, 1); rotulo = "o ano de " + y + " (até ontem)"; break;
+    case "anoant": inicio = d(y-1, 0, 1); fim = d(y-1, 11, 31); rotulo = "o ano de " + (y-1); break;
+    case "tudo": inicio = S.criado || d(y-1, m, 1); rotulo = "todo o período do canal (desde " + br(inicio) + ")"; break;
+    case "custom": {
+      const ok = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x || "");
+      fim = ok(S.fimC) && S.fimC < hoje ? S.fimC : hoje;
+      inicio = ok(S.ini) && S.ini <= fim ? S.ini : fim;
+      rotulo = "de " + br(inicio) + " a " + br(fim); break;
+    }
+    default: { const N = Number(S.per) || 28; inicio = dateStr(new Date(ontem.getTime() - (N-1)*86400000)); rotulo = N === 365 ? "últimos 12 meses" : "últimos " + N + " dias"; }
+  }
+  S.days = Math.max(1, Math.round((Date.parse(fim) - Date.parse(inicio)) / 86400000) + 1);
+  return {inicio, fim, rotulo};
+}
+// Muitos dias viram barras finas demais: agrupa por semana (até 2 anos) ou por mês
+function agrupar(diarias){
+  if (diarias.length <= 120) return {rows:diarias, unidade:"dia", fmt:shortDate, tip:shortDate};
+  const porMes = diarias.length > 730, grupos = new Map();
+  diarias.forEach((d, i) => {
+    const k = porMes ? String(d.day).slice(0, 7) : diarias[i - i % 7].day;
+    const g = grupos.get(k) || {day:k, views:0, estimatedMinutesWatched:0, subscribersGained:0, subscribersLost:0, likes:0, shares:0};
+    for (const c of ["views","estimatedMinutesWatched","subscribersGained","subscribersLost","likes","shares"]) g[c] += n(d[c]);
+    grupos.set(k, g);
+  });
+  const mes = (k) => { const [a, b] = String(k).split("-"); return ["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"][Number(b)-1] + "/" + String(a).slice(2); };
+  return porMes ? {rows:[...grupos.values()], unidade:"mês", fmt:mes, tip:mes}
+                : {rows:[...grupos.values()], unidade:"semana", fmt:shortDate, tip:(k) => "semana de " + shortDate(k)};
+}
 function range(days){ const end = new Date(Date.now() - 86400000); const start = new Date(end.getTime() - (days-1)*86400000); return {inicio:dateStr(start), fim:dateStr(end)}; }
 
 // Converte a resposta do conector em linhas
@@ -85,7 +128,7 @@ function scheduleRender(){ if (rq) return; rq = requestAnimationFrame(() => { rq
 function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 
 function inputs(){
-  const r = range(S.days);
+  const p = periodo(), r = {inicio:p.inicio, fim:p.fim};
   return {
     canal:["canal_resumo", {}],
     videos:["listar_videos", {limite:50}],
@@ -95,14 +138,25 @@ function inputs(){
     tipos:["shorts_vs_longos", r],
     fontes:["fontes_de_trafego", r],
     dia:["melhor_dia_para_postar", {limite:60}],
-    comp:["comparar_periodos", {dias:S.days}],
+    comp: S.per === "tudo" ? null : ["comparar_periodos", r],
     publico:["perfil_do_publico", r],
   };
 }
 let loadGen = 0;
 function loadAll(fresh){
+  // "Todo o período" começa na data de criação do canal: busca ela antes, se ainda não souber
+  if (S.per === "tudo" && !S.criado){
+    const gen0 = ++loadGen;
+    api("/api/dados/canal_resumo").then(j => {
+      if (gen0 !== loadGen) return;
+      const c = j && j.dados && j.dados.criado_em;
+      S.criado = /^\d{4}-\d{2}-\d{2}$/.test(c || "") ? c : "2005-04-23"; store.set("bc.criado", S.criado); loadAll(fresh);
+    }, () => { if (gen0 === loadGen){ S.criado = "2005-04-23"; loadAll(fresh); } });
+    return;
+  }
   const gen = ++loadGen, map = inputs();
   for (const k of KEYS){
+    if (!map[k]){ S.data[k] = {status:"ok", rows:null, err:null, at:null}; continue; }
     const [tool, args] = map[k];
     const qs = new URLSearchParams(Object.entries(args).map(([a,b]) => [a, String(b)]));
     if (fresh) qs.set("fresco","1");
@@ -349,10 +403,10 @@ function renderGeral(){
   const dash = "—";
   k.appendChild(kpi("Inscritos", canal ? fmt.format(n(canal.inscritos)) : dash, canal ? "total do canal" : ""));
   if (comp){
-    k.appendChild(kpi("Views no período", fmt.format(n(comp.atual && comp.atual.views)), "vs " + S.days + " dias antes", delta(n(comp.atual&&comp.atual.views), n(comp.anterior&&comp.anterior.views))));
+    k.appendChild(kpi("Views no período", fmt.format(n(comp.atual && comp.atual.views)), "vs período anterior", delta(n(comp.atual&&comp.atual.views), n(comp.anterior&&comp.anterior.views))));
     k.appendChild(kpi("Minutos assistidos", fmt.format(n(comp.atual && comp.atual.minutos)), "vs período anterior", delta(n(comp.atual&&comp.atual.minutos), n(comp.anterior&&comp.anterior.minutos))));
   } else {
-    k.appendChild(kpi("Views no período", diarias.length ? fmt.format(tot.v) : dash, "últimos " + S.days + " dias"));
+    k.appendChild(kpi("Views no período", diarias.length ? fmt.format(tot.v) : dash, periodo().rotulo));
     k.appendChild(kpi("Minutos assistidos", diarias.length ? fmt.format(tot.m) : dash, ""));
   }
   if (S.mode === "detalhado"){
@@ -364,16 +418,18 @@ function renderGeral(){
   }
 
   // gráfico de views
-  const labels = diarias.map(d => d.day);
+  const G = agrupar(diarias), serie = G.rows, labels = serie.map(d => d.day);
+  $("dailyCard").querySelector("h2").textContent = "Views por " + G.unidade;
+  const hMin = $("chartMin").parentElement.querySelector("h3"); if (hMin) hMin.textContent = "Minutos assistidos por " + G.unidade;
   if (S.data.diarias.status === "loading" && !diarias.length) $("chartViews").innerHTML = '<div class="empty">Carregando…</div>';
-  else barChart($("chartViews"), labels, [{name:"views", values: diarias.map(d => n(d.views))}], {xfmt: shortDate, tipLabel: shortDate, label:"Views por dia"});
-  if (diarias.length){
-    let bi = 0; diarias.forEach((d,i) => { if (n(d.views) > n(diarias[bi].views)) bi = i; });
-    $("dailyNote").textContent = "Pico: " + fmt.format(n(diarias[bi].views)) + " em " + shortDate(diarias[bi].day);
+  else barChart($("chartViews"), labels, [{name:"views", values: serie.map(d => n(d.views))}], {xfmt: G.fmt, tipLabel: G.tip, label:"Views por " + G.unidade});
+  if (serie.length){
+    let bi = 0; serie.forEach((d,i) => { if (n(d.views) > n(serie[bi].views)) bi = i; });
+    $("dailyNote").textContent = "Pico: " + fmt.format(n(serie[bi].views)) + " em " + G.tip(serie[bi].day);
   } else $("dailyNote").textContent = "";
   if (S.mode === "detalhado" && diarias.length){
-    barChart($("chartMin"), labels, [{name:"minutos", values: diarias.map(d => n(d.estimatedMinutesWatched)), color:"var(--chart2)"}], {xfmt: shortDate, tipLabel: shortDate, h:160, label:"Minutos por dia"});
-    barChart($("chartSubs"), labels, [{name:"ganhos", values: diarias.map(d => n(d.subscribersGained))},{name:"perdidos", values: diarias.map(d => n(d.subscribersLost)), color:"var(--bad)"}], {xfmt: shortDate, tipLabel: shortDate, h:160, mirror:true, label:"Inscritos"});
+    barChart($("chartMin"), labels, [{name:"minutos", values: serie.map(d => n(d.estimatedMinutesWatched)), color:"var(--chart2)"}], {xfmt: G.fmt, tipLabel: G.tip, h:160, label:"Minutos por " + G.unidade});
+    barChart($("chartSubs"), labels, [{name:"ganhos", values: serie.map(d => n(d.subscribersGained))},{name:"perdidos", values: serie.map(d => n(d.subscribersLost)), color:"var(--bad)"}], {xfmt: G.fmt, tipLabel: G.tip, h:160, mirror:true, label:"Inscritos"});
   }
 
   // top vídeos
@@ -402,7 +458,7 @@ function renderPlain(diarias, tot){
   const vids = videosMerged();
   if (!diarias.length && !vids.length){ const li = document.createElement("li"); li.className = "empty"; li.textContent = "Os resumos aparecem quando os dados carregarem."; ul.appendChild(li); return; }
   if (diarias.length){
-    add("Nos últimos " + S.days + " dias o canal teve " + fmt.format(tot.v) + " views e as pessoas assistiram " + fmt.format(tot.m) + " minutos no total.", "");
+    add("No período (" + periodo().rotulo + ") o canal teve " + fmt.format(tot.v) + " views e as pessoas assistiram " + fmt.format(tot.m) + " minutos no total.", "");
   }
   const tipos = asArr(S.data.tipos.rows);
   const sh = tipos.find(t => t.creatorContentType === "shorts"), lg = tipos.find(t => t.creatorContentType === "videoOnDemand");
@@ -724,7 +780,7 @@ function snapshot(){
   const canal = S.data.canal.rows && !Array.isArray(S.data.canal.rows) ? S.data.canal.rows : null;
   const vids = videosMerged().map(v => ({id:v.id, titulo:v.titulo, publicado:v.publicado, tipo:v.short?"short":"longo", duracao_s:v.dur, views:v.views, pct_assistida:Math.round(v.pct*10)/10, tempo_medio_s:v.durMedia, curtidas:v.curtidas, compart:v.compart, inscritos:v.inscritos, nota:v.nota}));
   return JSON.stringify({
-    canal, periodo_dias:S.days,
+    canal, periodo: (({inicio, fim, rotulo}) => ({inicio, fim, rotulo}))(periodo()), periodo_dias:S.days,
     comparacao: S.data.comp.rows || null,
     videos: vids,
     publicados_recentes: asArr(S.data.videos.rows).map(v => ({id:v.id, titulo:v.titulo, publicado:v.publicado, tipo:v.short?"short":"longo", duracao_s:v.duracao_s, views:v.views, visibilidade:v.visibilidade, agendado_para:v.agendado_para || null})),
@@ -741,11 +797,11 @@ function estilo(level){
     : "Faça uma ANÁLISE COMPLETA: títulos curtos, tópicos, números do canal justificando cada ponto, padrões entre vídeos (tema, duração, título, tipo) e um plano priorizado no fim.";
 }
 function promptConector(q, level){
-  return "Use o conector Youtube MCP para olhar o canal (últimos " + S.days + " dias, e a curva de retenção dos vídeos que precisar). " + canalTexto() + " Responda em português.\n\n" + q + "\n\n" + estilo(level) + " Quando sugerir vídeos novos, dê o título pronto e a primeira frase (o gancho).";
+  return "Use o conector Youtube MCP para olhar o canal (período: " + periodo().rotulo + ", de " + periodo().inicio + " a " + periodo().fim + "; e a curva de retenção dos vídeos que precisar). " + canalTexto() + " Responda em português.\n\n" + q + "\n\n" + estilo(level) + " Quando sugerir vídeos novos, dê o título pronto e a primeira frase (o gancho).";
 }
 function promptComDados(q, level){
   return "Você é consultor de crescimento de canais do YouTube. " + canalTexto() + " Responda em português.\n" + estilo(level) +
-    "\nUse só os números abaixo; não invente métricas. Impressões e CTR de miniatura não estão disponíveis. 'pct_assistida' é a % média do vídeo assistida; 'nota' vai de 0 a 100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views).\n\nDADOS DO CANAL (JSON, últimos " + S.days + " dias):\n" + snapshot() + "\n\nPERGUNTA: " + q;
+    "\nUse só os números abaixo; não invente métricas. Impressões e CTR de miniatura não estão disponíveis. 'pct_assistida' é a % média do vídeo assistida; 'nota' vai de 0 a 100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views).\n\nDADOS DO CANAL (JSON, " + periodo().rotulo + "):\n" + snapshot() + "\n\nPERGUNTA: " + q;
 }
 async function copiar(texto, ok){
   try{ await navigator.clipboard.writeText(texto); toast(ok || "Copiado. Cole numa conversa do Claude."); return true; }
@@ -835,7 +891,7 @@ function evalPrompt(){
   return "Você avalia vídeos ANTES de serem publicados num canal de YouTube. " + canalTexto() + " Seja direto e específico, em português do Brasil.\n\n" +
     "VÍDEO A AVALIAR\nFormato: " + (evShort ? "Short" : "vídeo longo") + (evDur ? " · duração " + evDur + "s" : "") + "\nTítulo planejado: " + (title || "(sem título)") + "\nRoteiro/fala:\n" + (script || "(não informado)") + "\n" +
     (frames.length ? "Imagem anexada: quadros do vídeo nos segundos " + frames.map(f => f.t).join(", ") + " (os primeiros mostram o gancho).\n" : "Sem imagens do vídeo.\n") +
-    "\nHISTÓRICO DO CANAL (últimos " + S.days + " dias):\n" + snapshot() +
+    "\nHISTÓRICO DO CANAL (" + periodo().rotulo + "):\n" + snapshot() +
     "\n\nAPRENDIZADO COM AVALIAÇÕES ANTERIORES:\n" + cal.text + (cal.list.length ? "\n" + JSON.stringify(cal.list) : "") +
     "\n\nCompare com os vídeos do histórico (tema, duração, título, % assistida) para prever. Explique o que quiser primeiro e TERMINE com um bloco de código JSON exatamente neste formato:\n" +
     '```json\n{"nota": 0-100, "previsao_views_7d": número, "previsao_pct_assistida": número 0-100, "resumo": "2 frases", "pontos_fortes": ["..."], "mudar": [{"o_que": "...", "por_que": "...", "como": "..."}], "gancho_sugerido": "primeira frase reescrita", "titulos": ["3 opções"], "parecido_com": "título do vídeo do histórico mais parecido"}\n```';
@@ -1146,7 +1202,7 @@ function progPrompt(lista){
   const itens = lista.map(v => ({id:v.id, titulo:v.titulo, formato: v.short ? "Short" : "vídeo longo", duracao_s:v.duracao_s, descricao:v.descricao || "", tags:v.tags || [], vai_ao_ar: fmtQuando(v.agendado_para), conferencia_do_dia: conferirDia(v).texto}));
   return "Você avalia vídeos JÁ PROGRAMADOS (ainda não publicados) de um canal de YouTube. " + canalTexto() + " Seja direto e específico, em português do Brasil. Você não vê o vídeo: avalie pelo título, descrição, tags, formato, duração e data, comparando com o histórico do canal.\n\n" +
     "VÍDEOS PROGRAMADOS:\n" + JSON.stringify(itens) +
-    "\n\nHISTÓRICO DO CANAL (últimos " + S.days + " dias):\n" + snapshot() +
+    "\n\nHISTÓRICO DO CANAL (" + periodo().rotulo + "):\n" + snapshot() +
     "\n\nAPRENDIZADO COM AVALIAÇÕES ANTERIORES:\n" + cal.text + (cal.list.length ? "\n" + JSON.stringify(cal.list) : "") +
     "\n\nPara cada vídeo: dê a nota, preveja o resultado, diga o que mudar ainda antes de ir ao ar (título, descrição, data) e se a data é boa. Explique o que quiser primeiro e TERMINE com um bloco de código JSON com um ARRAY, um objeto por vídeo, exatamente neste formato:\n" +
     '```json\n[{"id": "id do vídeo", "nota": 0-100, "previsao_views_7d": número, "previsao_pct_assistida": número 0-100, "resumo": "2 frases", "pontos_fortes": ["..."], "mudar": [{"o_que": "...", "por_que": "...", "como": "..."}], "gancho_sugerido": "", "titulos": ["3 opções"], "parecido_com": "título do vídeo do histórico mais parecido"}]\n```';
@@ -1756,8 +1812,24 @@ function renderAtividade(){
 // ---------- eventos ----------
 $("modeSimple").onclick = () => { S.mode = "simples"; store.set("bc.mode","simples"); render(); };
 $("modeDetail").onclick = () => { S.mode = "detalhado"; store.set("bc.mode","detalhado"); render(); };
-$("period").value = String(S.days);
-$("period").onchange = (e) => { S.days = Number(e.target.value) || 28; store.set("bc.days", String(S.days)); retCache = {}; retSel = null; loadAll(false); };
+if (!PER_OK.includes(S.per)) S.per = "28";
+$("period").value = S.per;
+function mostrarPersonalizado(){
+  const on = S.per === "custom" || $("period").value === "custom"; $("periodCustom").hidden = !on; if (!on) return;
+  const p = periodo(); $("perIni").value = S.ini || p.inicio; $("perFim").value = S.fimC || p.fim;
+  $("perIni").max = $("perFim").max = dateStr(new Date(Date.now() - 86400000));
+}
+function trocarPeriodo(){ periodo(); retCache = {}; retSel = null; loadAll(false); }
+$("period").onchange = (e) => {
+  if (e.target.value === "custom"){ mostrarPersonalizado(); return; } // espera escolher as datas e clicar em Aplicar
+  S.per = e.target.value; store.set("bc.per", S.per); mostrarPersonalizado(); trocarPeriodo();
+};
+$("perOk").onclick = () => {
+  const a = $("perIni").value, b = $("perFim").value;
+  if (!a || !b || a > b){ toast("Escolha a data inicial antes da final."); return; }
+  S.per = "custom"; S.ini = a; S.fimC = b; store.set("bc.per", "custom"); store.set("bc.ini", a); store.set("bc.fim", b); trocarPeriodo();
+};
+mostrarPersonalizado();
 $("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(true); loadComentarios(true); loadGerenciar(); };
 $("retVideo").onchange = (e) => { retSel = e.target.value; loadRet(retSel); };
 $("ansSimple").onclick = () => { S.ans = "simples"; $("ansSimple").setAttribute("aria-pressed","true"); $("ansDetail").setAttribute("aria-pressed","false"); };
@@ -1870,7 +1942,8 @@ function marcarWho(){
 }
 function start(me){
   euInfo = me; marcarWho(); renderGoogle(); renderTeste();
-  if (me.teste && me.teste.acabou) return;  // teste terminou: não busca dados aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
+  aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
+  if (me.teste && me.teste.acabou) return;  // teste terminou: não busca dados
   if (started){ loadAll(false); return; }
   started = true;
   loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false); loadGerenciar(); loadAtividade();

@@ -124,11 +124,11 @@ def _titulos(ids: list[str]) -> dict[str, dict]:
     return out
 
 
-@mcp.tool(description="Dados gerais do canal: nome, inscritos, views totais e número de vídeos.")
+@mcp.tool(description="Dados gerais do canal: nome, data de criação, inscritos, views totais e número de vídeos.")
 def canal_resumo() -> dict:
     c = yt().canal()
     s = c["statistics"]
-    return {"canal": c["snippet"]["title"], "id": c["id"], "inscritos": int(s.get("subscriberCount", 0)),
+    return {"canal": c["snippet"]["title"], "id": c["id"], "criado_em": c["snippet"].get("publishedAt", "")[:10], "inscritos": int(s.get("subscriberCount", 0)),
             "views_totais": int(s.get("viewCount", 0)), "videos": int(s.get("videoCount", 0))}
 
 
@@ -307,11 +307,15 @@ def shorts_vs_longos(inicio: str | None = None, fim: str | None = None) -> list[
                           dimensoes="creatorContentType")
 
 
-@mcp.tool(description="Compara um período com o anterior de mesmo tamanho: views, minutos, inscritos líquidos, com variação %. Padrão: últimos 28 dias vs 28 anteriores.")
-def comparar_periodos(dias: int = 28) -> dict:
-    dias = max(1, min(dias, 365))
-    f = dt.date.today() - dt.timedelta(days=1)
-    i = f - dt.timedelta(days=dias - 1)
+@mcp.tool(description="Compara um período com o anterior de mesmo tamanho: views, minutos, inscritos líquidos, com variação %. Padrão: últimos 28 dias vs 28 anteriores. Ou passe inicio e fim (AAAA-MM-DD) para comparar esse intervalo com o de mesmo tamanho logo antes.")
+def comparar_periodos(dias: int = 28, inicio: str | None = None, fim: str | None = None) -> dict:
+    if inicio and fim:
+        i, f = (dt.date.fromisoformat(x) for x in _periodo(inicio, fim))
+        dias = (f - i).days + 1
+    else:
+        dias = max(1, min(dias, 365))
+        f = dt.date.today() - dt.timedelta(days=1)
+        i = f - dt.timedelta(days=dias - 1)
     fa, ia = i - dt.timedelta(days=1), i - dt.timedelta(days=dias)
     met = "views,estimatedMinutesWatched,subscribersGained,subscribersLost"
 
