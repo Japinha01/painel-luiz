@@ -1378,7 +1378,7 @@ function renderGvDetalhe(){
   const form = el("form","gv-form");
   const tTitulo = document.createElement("input"); tTitulo.type = "text"; tTitulo.maxLength = 100; tTitulo.value = v.titulo; tTitulo.required = true;
   const tDesc = document.createElement("textarea"); tDesc.rows = 6; tDesc.maxLength = 5000; tDesc.value = v.descricao || "";
-  const tTags = document.createElement("input"); tTags.type = "text"; tTags.value = (v.tags || []).join(", "); tTags.placeholder = "separadas por vírgula";
+  const tTags = document.createElement("input"); tTags.type = "hidden"; tTags.value = (v.tags || []).join(", ");
   const sVis = document.createElement("select");
   const ag = gvProgramado(v);
   [["public","Público"],["unlisted","Não listado"],["private","Privado"],["agendado","Programar publicação"]].forEach(([val, r]) => { const o = el("option", null, r); o.value = val; sVis.appendChild(o); });
@@ -1387,7 +1387,9 @@ function renderGvDetalhe(){
   const cQuando = campo("Publicar em (horário de Brasília)", tQuando);
   const mostraQuando = () => { cQuando.hidden = sVis.value !== "agendado"; };
   sVis.onchange = mostraQuando; mostraQuando();
-  form.append(campo("Título", tTitulo, 100), campo("Descrição", tDesc, 5000), campo("Tags", tTags), campo("Visibilidade", sVis), cQuando);
+  const cTags = el("div","field"); cTags.append(el("span","eyebrow","Tags"), tTags);
+  form.append(campo("Título", tTitulo, 100), campo("Descrição", tDesc, 5000), cTags, campo("Visibilidade", sVis), cQuando);
+  criarTags(tTags);
   if (v.visibilidade !== "private") form.appendChild(el("p","explain","Para programar, o vídeo precisa estar privado e ainda não ter ido ao ar. Um vídeo que já foi publicado não pode ser programado de novo."));
   const st = el("span","explain");
   const salvar = el("button","btn primary","Salvar alterações"); salvar.type = "submit"; salvar.disabled = !gvPode;
@@ -1439,6 +1441,55 @@ function renderGvDetalhe(){
 }
 $("gvBusca").addEventListener("input", () => renderGerenciar());
 $("gvFiltro").addEventListener("change", () => renderGerenciar());
+
+
+// ---------- campo de tags em pílulas ----------
+// Liga um <input> (que guarda o valor "a, b, c") a uma caixa de pílulas: vírgula ou Enter vira pílula,
+// Backspace no vazio apaga a última, colar "a, b, c" vira várias. O YouTube aceita até ~500 caracteres de tags.
+function criarTags(guarda){
+  const caixa = el("div","tags"), entrada = document.createElement("input");
+  entrada.type = "text"; entrada.placeholder = "digite e aperte vírgula"; entrada.setAttribute("aria-label","Nova tag"); entrada.maxLength = 60;
+  const info = el("div","tags-info"); const dica = el("span", null, "Vírgula ou Enter separa · clique no × para tirar"), cont = el("span");
+  info.append(dica, cont);
+  let lista = [];
+  const limpar = (t) => String(t).replace(/[<>]/g, "").trim().replace(/^#/, "");
+  const salvar = () => { guarda.value = lista.join(", "); const n = lista.reduce((a, t) => a + t.length + (t.includes(" ") ? 2 : 0), 0) + Math.max(0, lista.length - 1); cont.textContent = lista.length + " tags · " + n + "/500"; info.classList.toggle("erro", n > 500); };
+  const desenhar = () => {
+    caixa.querySelectorAll(".tag").forEach(x => x.remove());
+    lista.forEach((t, i) => {
+      const p = el("span","tag"); p.appendChild(el("span", null, t));
+      const x = el("button", null, "×"); x.type = "button"; x.setAttribute("aria-label","Tirar a tag " + t);
+      x.onclick = (e) => { e.preventDefault(); lista.splice(i, 1); desenhar(); salvar(); entrada.focus(); };
+      p.appendChild(x); caixa.insertBefore(p, entrada);
+    });
+  };
+  const adicionar = (texto) => {
+    for (const parte of String(texto).split(",")){
+      const t = limpar(parte);
+      if (t && !lista.some(x => x.toLowerCase() === t.toLowerCase())) lista.push(t.slice(0, 60));
+    }
+    desenhar(); salvar();
+  };
+  const definir = (texto) => { lista = []; adicionar(texto || ""); };
+  entrada.addEventListener("keydown", (e) => {
+    if (e.key === "," || e.key === "Enter"){ e.preventDefault(); if (entrada.value.trim()){ adicionar(entrada.value); entrada.value = ""; } }
+    else if (e.key === "Backspace" && !entrada.value && lista.length){ lista.pop(); desenhar(); salvar(); }
+  });
+  entrada.addEventListener("input", () => { if (entrada.value.includes(",")){ adicionar(entrada.value); entrada.value = ""; } });
+  caixa.addEventListener("click", (e) => { if (e.target === caixa) entrada.focus(); });
+  caixa.appendChild(entrada);
+  definir(guarda.value);
+  const wrap = el("div"); wrap.style.cssText = "display:flex;flex-direction:column;gap:4px"; wrap.append(caixa, info);
+  guarda.type = "hidden";
+  guarda.insertAdjacentElement("afterend", wrap);
+  // antes de enviar o formulário, o que ficou digitado sem vírgula também vira tag
+  if (guarda.form){
+    guarda.form.addEventListener("submit", () => { if (entrada.value.trim()){ adicionar(entrada.value); entrada.value = ""; } }, true);
+    guarda.form.addEventListener("reset", () => setTimeout(() => definir(""), 0));
+  }
+  return {definir};
+}
+criarTags($("agTags"));
 
 // ---------- render principal ----------
 function render(){
