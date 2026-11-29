@@ -3,6 +3,8 @@
 const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat("pt-BR");
 const fmt1 = new Intl.NumberFormat("pt-BR",{maximumFractionDigits:1});
+// Duração legível: 45s, 12:08, 1:02:05
+const fmtDur = (s) => { s = Math.round(Number(s) || 0); if (s < 60) return s + "s"; const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = String(s%60).padStart(2,"0"); return h ? h + ":" + String(m).padStart(2,"0") + ":" + x : m + ":" + x; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
 const safeId = (id) => /^[A-Za-z0-9_-]{6,20}$/.test(String(id||"")) ? String(id) : null;
@@ -218,7 +220,7 @@ function lineChart(el, pts, opts){
   const X = (r) => L + r*iw, Y = (v) => T + ih - (v/maxY)*ih;
   let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Curva de retenção">`;
   for (const t of [0, 0.25, 0.5, 0.75, 1]){ s += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(t)+3}" text-anchor="end">${t*100}%</text>`; }
-  for (const t of [0, 0.25, 0.5, 0.75, 1]){ const lbl = opts.dur ? Math.round(t*opts.dur) + "s" : (t*100)+"%"; s += `<text x="${X(t)}" y="${H-8}" text-anchor="middle">${esc(lbl)}</text>`; }
+  for (const t of [0, 0.25, 0.5, 0.75, 1]){ const lbl = opts.dur ? fmtDur(t*opts.dur) : (t*100)+"%"; s += `<text x="${X(t)}" y="${H-8}" text-anchor="middle">${esc(lbl)}</text>`; }
   const path = (key) => pts.map((p,i) => (i?"L":"M") + X(p.x).toFixed(1) + " " + Y(p[key]).toFixed(1)).join(" ");
   s += `<path d="${path("a")} L ${X(pts[pts.length-1].x)} ${Y(0)} L ${X(pts[0].x)} ${Y(0)} Z" fill="var(--accent)" fill-opacity=".12"/>`;
   s += `<path d="${path("a")}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
@@ -231,7 +233,7 @@ function lineChart(el, pts, opts){
     const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * (W / r.width);
     const rx = Math.min(1, Math.max(0, (px - L)/iw));
     let best = pts[0]; for (const p of pts) if (Math.abs(p.x-rx) < Math.abs(best.x-rx)) best = p;
-    const when = opts.dur ? Math.round(best.x*opts.dur) + "s" : Math.round(best.x*100) + "% do vídeo";
+    const when = opts.dur ? fmtDur(best.x*opts.dur) : Math.round(best.x*100) + "% do vídeo";
     tip.textContent = when + " · " + Math.round(best.a*100) + "% assistindo · " + Math.round(best.rel*100) + "% vs parecidos";
     tip.hidden = false; tip.style.left = Math.min(Math.max(X(best.x)*(r.width/W), 90), r.width-90) + "px"; tip.style.top = (Y(best.a)*(r.height/H)) + "px";
   });
@@ -426,7 +428,7 @@ function renderVideos(){
     cell(v.tipo);
     cell(fmt.format(v.views), "num");
     const pc = cell("", "num"); const ch = document.createElement("span"); const g = pctGood(v); ch.className = "chip " + (g === "ok" ? "" : g); ch.textContent = fmt1.format(v.pct) + "%"; pc.appendChild(ch);
-    cell(v.durMedia + "s / " + v.dur + "s", "num");
+    cell(fmtDur(v.durMedia) + " / " + fmtDur(v.dur), "num");
     cell(fmt.format(v.minutos), "num");
     cell(fmt.format(v.curtidas), "num");
     cell(fmt.format(v.compart), "num");
@@ -503,7 +505,7 @@ function drawRet(id){
   lineChart($("chartRet"), pts, {dur: v ? v.dur : 0, drop});
   if (pts.length){
     const at = (r) => { let b = pts[0]; for (const q of pts) if (Math.abs(q.x-r) < Math.abs(b.x-r)) b = q; return b.a; };
-    const sec = v && v.dur ? " (" + Math.round(drop*v.dur) + "s)" : "";
+    const sec = v && v.dur ? " (" + fmtDur(drop*v.dur) + ")" : "";
     $("retNote").textContent = "Na metade do vídeo, " + Math.round(at(0.5)*100) + "% do público ainda estava assistindo; no fim, " + Math.round(at(1)*100) + "%." + (drop != null ? " A maior saída de gente foi em " + Math.round(drop*100) + "% do vídeo" + sec + "." : "");
   } else $("retNote").textContent = "O YouTube ainda não tem dados de retenção para este vídeo.";
 }
@@ -724,7 +726,7 @@ $("evFile").onchange = async (e) => {
     for (const fr of frames){ const img = document.createElement("img"); img.alt = "Quadro em " + fr.t + "s"; img.src = URL.createObjectURL(fr.blob); img.title = fr.t + "s"; $("evThumbs").appendChild(img); }
     if (evDur) setFormat(evDur <= 180);
     $("evSheet").hidden = !frames.length;
-    $("evFileNote").textContent = frames.length + " imagens tiradas · vídeo de " + evDur + "s. O Claude não ouve o áudio: cole a fala abaixo.";
+    $("evFileNote").textContent = frames.length + " imagens tiradas · vídeo de " + fmtDur(evDur) + ". O Claude não ouve o áudio: cole a fala abaixo.";
   }catch(err){
     frames = [];
     $("evFileNote").textContent = "O navegador não conseguiu abrir esse arquivo (alguns formatos de celular, como HEVC, não abrem). Dá para avaliar só com título e roteiro; se puder, exporte em MP4 H.264.";
@@ -1122,7 +1124,7 @@ function renderProgramadosDetalhe(box){
     sum.append(left, chips); det.appendChild(sum);
     // detalhes ao expandir
     const corpo = el("div","pg-body");
-    corpo.appendChild(el("p","explain", (v.short ? "Short" : "Vídeo longo") + " de " + v.duracao_s + "s · vai ao ar " + fmtQuando(v.agendado_para)));
+    corpo.appendChild(el("p","explain", (v.short ? "Short" : "Vídeo longo") + " de " + fmtDur(v.duracao_s) + " · vai ao ar " + fmtQuando(v.agendado_para)));
     const dl = el("div","pg-line"); dl.append(el("strong", null, "Data: "), document.createTextNode(cd.texto)); corpo.appendChild(dl);
     corpo.appendChild(el("strong", null, "Pré-nota " + pn.total + "/100"));
     const ul = el("ul"); pn.itens.forEach(x => ul.appendChild(el("li", null, x.nome + ": " + x.pts + "/" + x.max + " — " + x.obs))); corpo.appendChild(ul);
@@ -1400,7 +1402,7 @@ function renderGvDetalhe(){
   const info = el("div"); info.style.cssText = "display:flex;flex-direction:column;gap:4px;min-width:0";
   const [rot, kind] = gvSituacao(v);
   const chipS = el("div","acts"); chipS.appendChild(el("span","chip " + kind, rot));
-  info.append(chipS, el("span","explain", (v.short ? "Short" : "Vídeo longo") + " · " + v.duracao_s + "s · " + fmt.format(v.views) + " views · " + fmt.format(v.curtidas) + " curtidas"));
+  info.append(chipS, el("span","explain", (v.short ? "Short" : "Vídeo longo") + " · " + fmtDur(v.duracao_s) + " · " + fmt.format(v.views) + " views · " + fmt.format(v.curtidas) + " curtidas · " + fmt.format(v.comentarios || 0) + " comentários"));
   if (v.motivo_falha) info.appendChild(el("span","explain","Problema informado pelo YouTube: " + v.motivo_falha));
   if (id){
     const links = el("div","acts");
