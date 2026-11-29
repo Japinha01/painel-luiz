@@ -957,25 +957,25 @@ $("agFormEl").addEventListener("submit", (e) => {
   const when = $("agWhen").value;
   if (!f || !when) return;
   if (!/\.(mp4|mov|m4v|webm|mkv|avi|wmv|flv|3gp|mpe?g)$/i.test(f.name) || (f.type && !f.type.startsWith("video/"))){
-    $("agStatus").textContent = "“" + f.name + "” não é um arquivo de vídeo. Escolha um MP4, MOV ou outro formato de vídeo.";
+    statusErro($("agStatus"), "“" + f.name + "” não é um arquivo de vídeo. Escolha um MP4, MOV ou outro formato de vídeo.");
     return;
   }
   const quando = new Date(when);
-  if (!(quando > new Date(Date.now() + 15*60000))){ $("agStatus").textContent = "Escolha um horário pelo menos 15 minutos à frente."; return; }
+  if (!(quando > new Date(Date.now() + 15*60000))){ statusErro($("agStatus"), "Escolha um horário pelo menos 15 minutos à frente."); return; }
   const qs = new URLSearchParams({titulo:$("agTitle").value.trim(), descricao:$("agDesc").value, tags:$("agTags").value, publicar_em: quando.toISOString(), arquivo: f.name.slice(0,120)});
   const xhr = new XMLHttpRequest();
   xhr.open("POST", "/api/agendamentos?" + qs);
   xhr.setRequestHeader("X-Painel","1");
   xhr.setRequestHeader("Content-Type", f.type && f.type.startsWith("video/") ? f.type : "video/mp4");
-  $("agProg").hidden = false; $("agGo").disabled = true; $("agStatus").textContent = "Enviando para o servidor…";
+  $("agProg").hidden = false; $("agGo").disabled = true; statusErro($("agStatus"), ""); $("agStatus").textContent = "Enviando para o servidor…";
   xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) $("agProg").firstElementChild.style.width = (ev.loaded/ev.total*100).toFixed(1) + "%"; };
   xhr.onload = () => {
     $("agGo").disabled = false; $("agProg").hidden = true;
     let j = null; try{ j = JSON.parse(xhr.responseText); }catch(_){}
     if (xhr.status === 200){ $("agStatus").textContent = "Recebido. O painel está mandando para o YouTube; acompanhe ao lado."; $("agFormEl").reset(); loadAgenda(); }
-    else { $("agStatus").textContent = (j && j.erro) || ("Erro " + xhr.status); if (xhr.status === 401) showLogin(); }
+    else { statusErro($("agStatus"), (j && j.erro) || ("Erro " + xhr.status)); if (xhr.status === 401) showLogin(); }
   };
-  xhr.onerror = () => { $("agGo").disabled = false; $("agProg").hidden = true; $("agStatus").textContent = "O envio caiu. Tente de novo."; };
+  xhr.onerror = () => { $("agGo").disabled = false; $("agProg").hidden = true; statusErro($("agStatus"), "O envio caiu. Tente de novo."); };
   xhr.send(f);
 });
 
@@ -1256,22 +1256,35 @@ $("cmAnalise").onclick = () => cmSetFiltro("analise");
 $("cmVideo").onchange = (e) => { cmVid = e.target.value; renderComentarios(); };
 
 // ---------- caixas de arquivo ----------
-function tamanhoArquivo(b){ return b >= 1073741824 ? fmt1.format(b/1073741824) + " GB" : fmt1.format(b/1048576) + " MB"; }
-document.querySelectorAll("label.drop").forEach(lb => {
+function tamanhoArquivo(b){ return b >= 1073741824 ? fmt1.format(b/1073741824) + " GB" : b >= 1048576 ? fmt1.format(b/1048576) + " MB" : Math.max(1, Math.round(b/1024)) + " KB"; }
+const RE_EXT_VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi|wmv|flv|3gp|mpe?g)$/i;
+function arquivoValido(inp, f){
+  if (!f) return null;
+  const ac = inp.accept || "";
+  if (ac.startsWith("video")) return RE_EXT_VIDEO.test(f.name) && (!f.type || f.type.startsWith("video/")) ? null : "não é um vídeo · escolha um MP4, MOV ou WebM";
+  if (ac.startsWith("image")) return /^image\/(jpeg|png)$/.test(f.type) && f.size <= 2*1024*1024 ? null : (f.size > 2*1024*1024 ? "imagem maior que 2 MB" : "não é JPG nem PNG");
+  return null;
+}
+function prepararDrop(lb){
   const inp = lb.querySelector("input[type=file]"), strong = lb.querySelector("strong"), sub = lb.querySelector(".drop-tx span");
   const txt0 = strong.textContent, sub0 = sub.textContent;
   const mostrar = () => {
     const f = inp.files && inp.files[0];
-    lb.classList.toggle("tem", !!f);
+    const erro = arquivoValido(inp, f);
+    lb.classList.toggle("tem", !!f && !erro);
+    lb.classList.toggle("erro", !!erro);
+    inp.setCustomValidity(erro ? "Arquivo inválido: " + erro : "");
     strong.textContent = f ? f.name : txt0;
-    sub.textContent = f ? tamanhoArquivo(f.size) + " · clique para trocar" : sub0;
+    sub.textContent = f ? (erro ? "Este arquivo " + erro : tamanhoArquivo(f.size) + " · clique para trocar") : sub0;
   };
   inp.addEventListener("change", mostrar);
   lb.addEventListener("dragenter", () => lb.classList.add("over"));
   lb.addEventListener("dragleave", () => lb.classList.remove("over"));
   lb.addEventListener("drop", () => lb.classList.remove("over"));
   inp.form && inp.form.addEventListener("reset", () => setTimeout(mostrar, 0));
-});
+}
+document.querySelectorAll("label.drop").forEach(prepararDrop);
+function statusErro(elm, msg){ elm.textContent = msg; elm.classList.toggle("msg-erro", !!msg); }
 
 
 // ---------- MEUS VÍDEOS (gerenciador) ----------
@@ -1387,11 +1400,12 @@ function renderGvDetalhe(){
   const mini = el("div","field"); mini.appendChild(el("span","eyebrow","Miniatura"));
   const lb = el("label","drop"); const inp = document.createElement("input"); inp.type = "file"; inp.accept = "image/jpeg,image/png"; inp.className = "drop-in";
   const tx = el("span","drop-tx"); tx.append(el("strong", null, "Trocar miniatura"), el("span", null, "JPG ou PNG até 2 MB · ideal 1280×720"));
-  lb.append(inp, el("span","drop-ic","🖼"), tx); mini.appendChild(lb);
+  lb.append(inp, el("span","drop-ic","🖼"), tx); mini.appendChild(lb); prepararDrop(lb);
   const stM = el("span","explain"); mini.appendChild(stM);
   inp.onchange = async () => {
     const f = inp.files && inp.files[0]; if (!f) return;
-    if (!/^image\/(jpeg|png)$/.test(f.type) || f.size > 2*1024*1024){ stM.textContent = "Use um JPG ou PNG de até 2 MB."; return; }
+    if (arquivoValido(inp, f)){ statusErro(stM, "Use um JPG ou PNG de até 2 MB."); return; }
+    statusErro(stM, "");
     if (!gvPode){ stM.textContent = "Falta a permissão de escrita (README, seção E)."; return; }
     stM.textContent = "Enviando miniatura…";
     try{
