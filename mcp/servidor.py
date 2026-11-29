@@ -19,7 +19,7 @@ import urllib.request
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from comum import ToolError, YouTube, segundos_iso
+from comum import ToolError, YouTube, segundos_iso, token_escrita, token_leitura
 
 mcp = MCPServer(
     name="youtube-metricas",
@@ -35,30 +35,35 @@ _yt: YouTube | None = None
 _yt_coment: YouTube | None = None
 
 
+_yt_tok: str | None = None
+_yt_coment_tok: str | None = None
+
+
 def yt() -> YouTube:
-    global _yt
-    if _yt is None:
-        _yt = YouTube()
+    global _yt, _yt_tok
+    tok = token_leitura()
+    if _yt is None or tok != _yt_tok:  # reconectou pelo site: troca o token sem reiniciar
+        _yt, _yt_tok = YouTube(refresh_token=tok), tok
     return _yt
 
 
 def yt_escrita() -> YouTube:
     """Mesmo token de escrita dos comentários e do painel (YT_ESCRITA_REFRESH_TOKEN)."""
-    if not os.environ.get("YT_ESCRITA_REFRESH_TOKEN"):
-        raise ToolError("Agendar e editar vídeos precisa da permissão de escrita: rode `python autorizar.py --escrita` e "
-                        "coloque YT_ESCRITA_REFRESH_TOKEN no .env da VPS (README, seção E).")
+    if not token_escrita():
+        raise ToolError("Agendar e editar vídeos precisa da permissão de escrita: no site do painel, clique em "
+                        "\"Conectar canal do YouTube\" (ou veja o README, seção E).")
     return yt_comentarios()
 
 
 def yt_comentarios() -> YouTube:
     """A API de comentários exige a permissão youtube.force-ssl, até para ler: usa o token de escrita."""
-    global _yt_coment
-    tok = os.environ.get("YT_ESCRITA_REFRESH_TOKEN")
+    global _yt_coment, _yt_coment_tok
+    tok = token_escrita()
     if not tok:
-        raise ToolError("Ler comentários precisa da permissão de comentários do Google: rode `python autorizar.py --escrita` e "
-                        "coloque YT_ESCRITA_REFRESH_TOKEN no .env da VPS (README, seção E).")
-    if _yt_coment is None:
-        _yt_coment = YouTube(refresh_token=tok)
+        raise ToolError("Ler comentários precisa da permissão de comentários do Google: no site do painel, clique em "
+                        "\"Conectar canal do YouTube\" (ou veja o README, seção E).")
+    if _yt_coment is None or tok != _yt_coment_tok:
+        _yt_coment, _yt_coment_tok = YouTube(refresh_token=tok), tok
     return _yt_coment
 
 

@@ -6,6 +6,7 @@ const fmt1 = new Intl.NumberFormat("pt-BR",{maximumFractionDigits:1});
 // Duração legível: 45s, 12:08, 1:02:05
 const fmtDur = (s) => { s = Math.round(Number(s) || 0); if (s < 60) return s + "s"; const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = String(s%60).padStart(2,"0"); return h ? h + ":" + String(m).padStart(2,"0") + ":" + x : m + ":" + x; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let euInfo = null;  // /api/eu: quem entrou, senha própria, canal conectado
 const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
 const safeId = (id) => /^[A-Za-z0-9_-]{6,20}$/.test(String(id||"")) ? String(id) : null;
 const store = { get(k,d){ try{ const v = localStorage.getItem(k); return v==null?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} } };
@@ -291,6 +292,7 @@ function setUpdated(){
 }
 function renderBanner(){
   const b = $("banner");
+  if (euInfo && euInfo.google && !euInfo.google.conectado && euInfo.google.pode_conectar){ b.hidden = true; return; }  // o aviso "Conecte o canal" já explica
   if (S.fromSnap){
     b.hidden = false; b.className = "banner";
     b.textContent = "Mostrando a cópia salva dos dados do canal (" + new Date(S.fromSnap.at).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) + ", últimos " + S.fromSnap.dias + " dias). Esta conta não permite buscar ao vivo; a cópia é atualizada pelo Claude.";
@@ -1769,7 +1771,32 @@ $("loginForm").addEventListener("submit", async (e) => {
   }catch(err){ $("lgMsg").textContent = errCopy(err); }
   finally{ $("lgBtn").disabled = false; }
 });
-let euInfo = null;
+function aplicarMarca(painel, canal){
+  if (painel){ document.querySelectorAll(".nomePainel").forEach(h => { h.textContent = painel; }); document.title = painel; }
+  if (canal) $("lgCanal").textContent = canal;
+}
+function renderGoogle(){
+  const g = euInfo && euInfo.google; if (!g) return;
+  $("conectarBox").hidden = !!g.conectado || !g.pode_conectar;
+  $("gReconectar").hidden = !g.pode_conectar;
+  let t;
+  if (!g.conectado) t = "Nenhum canal conectado ainda.";
+  else if (!g.pelo_site) t = "Canal conectado pela instalação na VPS (arquivo .env).";
+  else t = "Canal: " + (g.canal || "?") + ". Conectado por " + (g.autor || "alguém") + (g.em ? " em " + new Date(g.em).toLocaleDateString("pt-BR") : "") + ".";
+  if (g.conectado && !g.escrita) t += " Sem permissão de escrita: enviar, editar e responder comentários ficam desligados. Conecte de novo e marque todas as permissões.";
+  $("gInfo").textContent = t;
+}
+(() => {
+  const r = new URLSearchParams(location.search).get("google");
+  if (!r) return;
+  const msg = {ok:"Canal conectado!", cancelado:"Conexão cancelada.", erro:"Não deu para conectar. Tente de novo.",
+    sem_token:"O Google não mandou a autorização completa. Tire o acesso do app em myaccount.google.com/permissions e conecte de novo.",
+    faltou_permissao:"Faltou marcar as permissões de leitura do YouTube. Conecte de novo e marque todas.",
+    sem_canal:"Essa conta Google não tem canal do YouTube. Entre com a conta dona do canal."}[r];
+  history.replaceState(null, "", location.pathname);
+  if (msg) setTimeout(() => toast(msg), 300);
+})();
+api("/api/publico").then(j => aplicarMarca(j.painel, j.canal), () => {});
 function abrirSenha(){
   const proprio = !!(euInfo && euInfo.senha_propria);
   $("sbQuem").textContent = euInfo ? euInfo.nome : "Minha senha";
@@ -1801,7 +1828,7 @@ function marcarWho(){
   $("who").title = euInfo.senha_propria ? "Trocar minha senha" : "Criar uma senha só sua";
 }
 function start(me){
-  euInfo = me; marcarWho(); podeComentar = !!me.comentarios;
+  euInfo = me; marcarWho(); renderGoogle(); aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
   if (started){ loadAll(false); return; }
   started = true;
   loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false); loadGerenciar(); loadAtividade();

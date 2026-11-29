@@ -138,13 +138,28 @@ chown -R "$USUARIO":"$USUARIO" "$APP"
 # backup diário da pasta dados/ (avaliações, recados, usuários, registro), guarda os últimos 14 dias
 mkdir -p /var/backups/youtube-painel
 chmod 700 /var/backups/youtube-painel
+cat > /usr/local/sbin/backup-painel.sh <<'EOF'
+#!/usr/bin/env bash
+# Guarda dados/ do painel do Ultra e de cada cliente (/opt/central/*) por 14 dias.
+set -u
+DEST=/var/backups/youtube-painel
+DIA=$(date +%F)
+tar -czf "$DEST/dados-$DIA.tar.gz" --exclude=envios --exclude=envios-mcp -C /opt/youtube-mcp dados
+for d in /opt/central/*/dados; do
+  [[ -d $d ]] || continue
+  ap=$(basename "$(dirname "$d")")
+  tar -czf "$DEST/cliente-$ap-$DIA.tar.gz" --exclude=envios --exclude=envios-mcp -C "$(dirname "$d")" dados
+done
+find "$DEST" -name "*.tar.gz" -mtime +14 -delete
+EOF
+chmod 700 /usr/local/sbin/backup-painel.sh
 cat > /etc/systemd/system/youtube-painel-backup.service <<EOF
 [Unit]
 Description=Backup diario dos dados do painel
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -c 'tar -czf /var/backups/youtube-painel/dados-\$\$(date +%%F).tar.gz --exclude=envios --exclude=envios-mcp -C $APP dados && find /var/backups/youtube-painel -name "dados-*.tar.gz" -mtime +14 -delete'
+ExecStart=/usr/local/sbin/backup-painel.sh
 EOF
 cat > /etc/systemd/system/youtube-painel-backup.timer <<EOF
 [Unit]
@@ -227,6 +242,11 @@ if [[ -d "/etc/letsencrypt/live/$DOMINIO" ]]; then
   certbot install --nginx --cert-name "$DOMINIO" -n --redirect -q   # certificado já existe: só reaplica no nginx novo
 else
   certbot --nginx -d "$DOMINIO" -m "$EMAIL" --agree-tos -n --redirect -q
+fi
+
+if [[ -d /opt/central ]]; then
+  echo "==> Atualizando os painéis dos clientes"
+  bash ./clientes.sh atualizar
 fi
 
 URL="https://$DOMINIO/$SEGREDO/mcp"

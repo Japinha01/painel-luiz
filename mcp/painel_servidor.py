@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import servidor as ferr  # funções do MCP (canal_resumo, metricas_diarias, ...)
-from comum import ToolError, ler_cliente, post_form
+from comum import CONTA, ESCOPOS_SITE, ToolError, YouTube, conta_google, ler_cliente, post_form, token_escrita, token_leitura
 
 AQUI = Path(__file__).resolve().parent
 PAGINAS = AQUI / "painel"
@@ -398,7 +398,7 @@ RE_IMG = re.compile(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
 def _token_escrita_env():
     # YT_ESCRITA_REFRESH_TOKEN (autorizar.py --escrita) vale para envio e comentários;
     # YT_UPLOAD_REFRESH_TOKEN é o nome antigo, só de envio.
-    return os.environ.get("YT_ESCRITA_REFRESH_TOKEN") or os.environ.get("YT_UPLOAD_REFRESH_TOKEN")
+    return token_escrita() or os.environ.get("YT_UPLOAD_REFRESH_TOKEN")
 
 
 LIMITE_ENVIOS_DIA = int(os.environ.get("PAINEL_ENVIOS_DIA", 20))  # o Google libera 100 envios/dia; o painel trava antes, contra envio repetido sem querer
@@ -434,20 +434,20 @@ def upload_configurado():
 
 
 def comentarios_configurado():
-    return bool(os.environ.get("YT_ESCRITA_REFRESH_TOKEN"))
+    return bool(token_escrita())
 
 
-_tok_cache = {"t": None, "exp": 0}
+_tok_cache = {"t": None, "exp": 0, "rt": None}
 
 
 def _token_upload():
-    if _tok_cache["t"] and _tok_cache["exp"] > time.time() + 60:
+    if _tok_cache["t"] and _tok_cache["exp"] > time.time() + 60 and _tok_cache["rt"] == _token_escrita_env():
         return _tok_cache["t"]
     cli = ler_cliente()
     r = post_form("https://oauth2.googleapis.com/token", {
         "client_id": cli["client_id"], "client_secret": cli["client_secret"],
         "refresh_token": _token_escrita_env(), "grant_type": "refresh_token"})
-    _tok_cache.update(t=r["access_token"], exp=time.time() + int(r.get("expires_in", 3600)))
+    _tok_cache.update(t=r["access_token"], exp=time.time() + int(r.get("expires_in", 3600)), rt=_token_escrita_env())
     return r["access_token"]
 
 
@@ -547,6 +547,42 @@ def enviar_para_youtube(item, caminho: Path, tipo: str):
             pass
 
 
+# ---------------------------------------------------------------- conectar canal pelo site (OAuth web)
+NOME_PAINEL = os.environ.get("PAINEL_NOME", "Central Ultra")[:40]
+
+
+def url_publica() -> str:
+    """https://dominio do site; vem do .env (o instalar.sh grava MCP_HOST_PUBLICO)."""
+    u = os.environ.get("PAINEL_URL") or ("https://" + os.environ["MCP_HOST_PUBLICO"] if os.environ.get("MCP_HOST_PUBLICO") else "")
+    return u.rstrip("/")
+
+
+def volta_google() -> str:
+    return url_publica() + "/api/google/volta"
+
+
+def estado_assinado(nome: str) -> str:
+    corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + 900, "r": secrets.token_hex(8)}).encode()).decode()
+    return corpo + "." + hmac.new(CHAVE, b"google:" + corpo.encode(), hashlib.sha256).hexdigest()
+
+
+def confere_estado(estado: str) -> str | None:
+    try:
+        corpo, sig = estado.rsplit(".", 1)
+        if not hmac.compare_digest(sig, hmac.new(CHAVE, b"google:" + corpo.encode(), hashlib.sha256).hexdigest()):
+            return None
+        d = json.loads(base64.urlsafe_b64decode(corpo))
+        return d["n"] if d["e"] > time.time() else None
+    except Exception:
+        return None
+
+
+def info_google() -> dict:
+    c = conta_google()
+    return {"conectado": bool(token_leitura()), "pelo_site": bool(c.get("refresh_token")), "canal": c.get("canal"),
+            "escrita": bool(token_escrita()), "em": c.get("em"), "autor": c.get("autor"), "pode_conectar": bool(url_publica()) and (bool(c.get("refresh_token")) or not os.environ.get("YT_REFRESH_TOKEN"))}
+
+
 # ---------------------------------------------------------------- HTTP
 class ErroHTTP(Exception):
     def __init__(self, codigo, msg):
@@ -625,6 +661,9 @@ class Painel(BaseHTTPRequestHandler):
                 raise ErroHTTP(403, "Pedido recusado.")  # barra formulários de outros sites (CSRF)
             if caminho == "/api/login" and metodo == "POST":
                 return self.login()
+            if caminho == "/api/publico" and metodo == "GET":  # tela de entrada: nome do painel e do canal
+                return self.responder(200, {"painel": NOME_PAINEL, "canal": conta_google().get("canal") or os.environ.get("PAINEL_CANAL", ""),
+                                            "contato": os.environ.get("PAINEL_CONTATO", "")})
             nome = self.usuario()
             if not nome:
                 raise ErroHTTP(401, "Entre com a senha do painel.")
@@ -635,6 +674,10 @@ class Painel(BaseHTTPRequestHandler):
                 return self.responder(200, self.sobre_mim(nome))
             if alvo == "senha" and metodo == "POST":
                 return self.trocar_senha(nome)
+            if alvo == "google" and metodo == "GET" and partes[1:] == ["conectar"]:
+                return self.google_conectar(nome)
+            if alvo == "google" and metodo == "GET" and partes[1:] == ["volta"]:
+                return self.google_volta(nome, q)
             if alvo == "registro" and metodo == "GET":
                 itens = ler("registro.json", [])[-400:]
                 return self.responder(200, {"itens": itens[::-1]})
@@ -697,7 +740,57 @@ class Painel(BaseHTTPRequestHandler):
 
     def sobre_mim(self, nome):
         return {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado(),
-                "senha_propria": bool(senha_pessoal(nome))}
+                "senha_propria": bool(senha_pessoal(nome)), "google": info_google(), "painel": NOME_PAINEL}
+
+    def redirecionar(self, para):
+        self.send_response(302)
+        self.send_header("Location", para)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def google_conectar(self, nome):
+        if not info_google()["pode_conectar"]:
+            raise ErroHTTP(409, "Este painel usa a conexão do .env da VPS (README, seção B).")
+        if not url_publica():
+            raise ErroHTTP(503, "Falta o endereço do site no .env (MCP_HOST_PUBLICO ou PAINEL_URL).")
+        cli = ler_cliente()
+        self.redirecionar("https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
+            "client_id": cli["client_id"], "redirect_uri": volta_google(), "response_type": "code",
+            "scope": " ".join(ESCOPOS_SITE), "access_type": "offline", "prompt": "consent",
+            "include_granted_scopes": "false", "state": estado_assinado(nome)}))
+
+    def google_volta(self, nome, q):
+        if q.get("error"):
+            return self.redirecionar("/?google=cancelado")
+        quem = confere_estado(q.get("state", ""))
+        if not quem or quem.casefold() != nome.casefold() or not q.get("code"):
+            return self.redirecionar("/?google=erro")
+        cli = ler_cliente()
+        try:
+            t = post_form("https://oauth2.googleapis.com/token", {
+                "code": q["code"], "client_id": cli["client_id"], "client_secret": cli["client_secret"],
+                "redirect_uri": volta_google(), "grant_type": "authorization_code"})
+        except ToolError as e:
+            print("google volta:", e, flush=True)
+            return self.redirecionar("/?google=erro")
+        if not t.get("refresh_token"):
+            return self.redirecionar("/?google=sem_token")
+        escopos = set((t.get("scope") or "").split())
+        if not {"https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly"} <= escopos:
+            return self.redirecionar("/?google=faltou_permissao")
+        try:
+            canal = YouTube(refresh_token=t["refresh_token"]).canal()
+        except ToolError:
+            return self.redirecionar("/?google=sem_canal")
+        gravar(CONTA.name, {"refresh_token": t["refresh_token"], "canal": canal["snippet"].get("title", ""), "canal_id": canal["id"],
+                            "escrita": "https://www.googleapis.com/auth/youtube.force-ssl" in escopos
+                                       and "https://www.googleapis.com/auth/youtube.upload" in escopos,
+                            "autor": nome, "em": agora_iso()})
+        os.chmod(CONTA, 0o600)
+        esquecer_tudo()
+        registrar(nome, "conectou o canal do YouTube", canal["snippet"].get("title", ""), self.ip())
+        self.redirecionar("/?google=ok")
 
     def trocar_senha(self, nome):
         ip, agora = self.ip(), time.time()

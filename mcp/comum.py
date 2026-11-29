@@ -15,6 +15,41 @@ ESCOPOS = [
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/yt-analytics.readonly",
 ]
+# Conexão feita pelo botão "Conectar canal" do site: um só token com leitura + escrita.
+ESCOPOS_SITE = ESCOPOS + [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+]
+CONTA = Path(os.environ.get("PAINEL_DADOS", PASTA / "dados")) / "conta_google.json"
+_conta_cache: dict = {"mtime": None, "dados": {}}
+
+
+def conta_google() -> dict:
+    """{"refresh_token", "canal", "canal_id", "escrita", "autor", "em"} gravado pelo site; {} se não conectou pelo site."""
+    try:
+        m = CONTA.stat().st_mtime
+    except OSError:
+        return {}
+    if _conta_cache["mtime"] != m:
+        try:
+            _conta_cache.update(mtime=m, dados=json.loads(CONTA.read_text("utf-8")))
+        except (OSError, ValueError):
+            return {}
+    return _conta_cache["dados"]
+
+
+def token_leitura() -> str | None:
+    """A conexão feita pelo site vale mais que o .env (é a mais nova)."""
+    return conta_google().get("refresh_token") or os.environ.get("YT_REFRESH_TOKEN")
+
+
+def token_escrita() -> str | None:
+    c = conta_google()
+    if c.get("refresh_token") and c.get("escrita"):
+        return c["refresh_token"]
+    return os.environ.get("YT_ESCRITA_REFRESH_TOKEN")
+
+
 DATA_API = "https://www.googleapis.com/youtube/v3"
 ANALYTICS_API = "https://youtubeanalytics.googleapis.com/v2/reports"
 
@@ -34,13 +69,13 @@ class YouTube:
         self.salvar = False
         if refresh_token:
             self.tok = {"refresh_token": refresh_token}
-        elif os.environ.get("YT_REFRESH_TOKEN"):
-            self.tok = {"refresh_token": os.environ["YT_REFRESH_TOKEN"]}
+        elif token_leitura():
+            self.tok = {"refresh_token": token_leitura()}
         elif TOKEN.exists():
             self.tok = json.loads(TOKEN.read_text())
             self.salvar = True
         else:
-            raise ToolError("Falta a autorização do canal. Rode `python autorizar.py` uma vez (README).")
+            raise ToolError("O canal do YouTube ainda não foi conectado. Entre no site do painel e clique em \"Conectar canal do YouTube\".")
 
     # ---------- autenticação ----------
     def _access_token(self) -> str:
