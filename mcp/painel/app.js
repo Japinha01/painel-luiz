@@ -1232,6 +1232,24 @@ $("cmSem").onclick = () => cmSetFiltro("sem");
 $("cmAnalise").onclick = () => cmSetFiltro("analise");
 $("cmVideo").onchange = (e) => { cmVid = e.target.value; renderComentarios(); };
 
+// ---------- caixas de arquivo ----------
+function tamanhoArquivo(b){ return b >= 1073741824 ? fmt1.format(b/1073741824) + " GB" : fmt1.format(b/1048576) + " MB"; }
+document.querySelectorAll("label.drop").forEach(lb => {
+  const inp = lb.querySelector("input[type=file]"), strong = lb.querySelector("strong"), sub = lb.querySelector(".drop-tx span");
+  const txt0 = strong.textContent, sub0 = sub.textContent;
+  const mostrar = () => {
+    const f = inp.files && inp.files[0];
+    lb.classList.toggle("tem", !!f);
+    strong.textContent = f ? f.name : txt0;
+    sub.textContent = f ? tamanhoArquivo(f.size) + " · clique para trocar" : sub0;
+  };
+  inp.addEventListener("change", mostrar);
+  lb.addEventListener("dragenter", () => lb.classList.add("over"));
+  lb.addEventListener("dragleave", () => lb.classList.remove("over"));
+  lb.addEventListener("drop", () => lb.classList.remove("over"));
+  inp.form && inp.form.addEventListener("reset", () => setTimeout(mostrar, 0));
+});
+
 // ---------- render principal ----------
 function render(){
   renderTabs(); renderBanner(); setUpdated();

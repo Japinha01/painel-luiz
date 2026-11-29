@@ -230,6 +230,15 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
 .pg-body ul{margin:0;padding-left:1.2em;font-size:.9rem}
 .pg-line{font-size:.9rem}
 @media (max-width:560px){.pg-sum{flex-wrap:wrap}.pg-txt{flex:1 1 calc(100% - 30px)}.pg-tit{white-space:normal}.pg-chips{max-width:none;justify-content:flex-start;padding-left:18px}.pg-body{padding-left:12px}}
+.drop{position:relative;display:flex;align-items:center;gap:12px;padding:14px 16px;border:1.5px dashed var(--line);border-radius:12px;background:var(--bg);cursor:pointer;transition:border-color .15s,background .15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.drop.tem{border-style:solid;border-color:var(--accent)}
+.drop-in{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.drop-ic{width:38px;height:38px;border-radius:10px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1rem;flex:none}
+.drop-tx{display:flex;flex-direction:column;min-width:0}
+.drop-tx strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.drop-tx span{font-size:.85rem;color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:.88rem;z-index:40}
 </style>
 </head>
@@ -336,7 +345,8 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
         <ol class="steps">
           <li><div>
             <strong>Preencha o que tiver</strong>
-            <label class="field"><span class="eyebrow">Arquivo do vídeo (opcional)</span><input type="file" id="evFile" accept="video/*"></label>
+            <div class="field"><span class="eyebrow">Arquivo do vídeo (opcional)</span>
+              <label class="drop" for="evFile"><input type="file" id="evFile" accept="video/*" class="drop-in"><span class="drop-ic" aria-hidden="true">▶</span><span class="drop-tx"><strong>Escolher vídeo</strong><span>ou arraste o arquivo aqui</span></span></label></div>
             <p class="explain" id="evFileNote">O painel tira imagens do vídeo (mais no começo, por causa do gancho) e junta tudo numa imagem só para você anexar no Claude.</p>
             <div class="thumbs" id="evThumbs"></div>
             <label class="field"><span class="eyebrow">Título que pretende usar</span><input type="text" id="evTitle" maxlength="120" placeholder="Ex.: Quanto de imposto tem na gasolina?"></label>
@@ -470,7 +480,8 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
     <div class="grid two" id="agForm" hidden>
       <form class="card" id="agFormEl">
         <h2>Agendar um vídeo</h2>
-        <label class="field"><span class="eyebrow">Arquivo do vídeo</span><input type="file" id="agFile" accept="video/*" required></label>
+        <div class="field"><span class="eyebrow">Arquivo do vídeo</span>
+          <label class="drop" for="agFile"><input type="file" id="agFile" accept="video/*" required class="drop-in"><span class="drop-ic" aria-hidden="true">⬆</span><span class="drop-tx"><strong>Escolher vídeo</strong><span>ou arraste o arquivo aqui · até 4 GB</span></span></label></div>
         <label class="field"><span class="eyebrow">Título</span><input type="text" id="agTitle" maxlength="100" required></label>
         <label class="field"><span class="eyebrow">Descrição</span><textarea id="agDesc" rows="4" maxlength="4800"></textarea></label>
         <label class="field"><span class="eyebrow">Tags (separadas por vírgula)</span><input type="text" id="agTags" maxlength="400" placeholder="MEI, imposto de renda, contabilidade"></label>
