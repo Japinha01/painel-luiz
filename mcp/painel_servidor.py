@@ -1,0 +1,609 @@
+"""Site do painel do canal — roda na VPS ao lado do MCP.
+
+Serve a página (pasta painel/) e uma API JSON em /api, tudo protegido por senha.
+Os números vêm das MESMAS funções do servidor.py (só leitura), com cache de 10 min.
+
+Uso:
+    PAINEL_SENHA=... PAINEL_CHAVE=... python painel_servidor.py
+Variáveis (ficam no .env da VPS):
+    PAINEL_SENHA            senha de entrada do site (compartilhe só com quem pode ver)
+    PAINEL_CHAVE            texto aleatório que assina o login (o instalar.sh gera)
+    PAINEL_PORTA            porta local (padrão 8812)
+    PAINEL_DADOS            pasta onde ficam avaliações, recados e envios (padrão ./dados)
+    YT_UPLOAD_REFRESH_TOKEN opcional: liga o agendador de uploads (veja o README)
+"""
+import base64
+import datetime as dt
+import hashlib
+import hmac
+import http.client
+import json
+import mimetypes
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import servidor as ferr  # funções do MCP (canal_resumo, metricas_diarias, ...)
+from comum import ToolError, ler_cliente, post_form
+
+AQUI = Path(__file__).resolve().parent
+PAGINAS = AQUI / "painel"
+DADOS = Path(os.environ.get("PAINEL_DADOS", AQUI / "dados")).resolve()
+SENHA = os.environ.get("PAINEL_SENHA", "")
+CHAVE = os.environ.get("PAINEL_CHAVE", "").encode()
+PORTA = int(os.environ.get("PAINEL_PORTA", 8812))
+HOST = os.environ.get("PAINEL_HOST", "127.0.0.1")
+COOKIE = "painel_sessao"
+SESSAO_DIAS = 30
+CACHE_SEG = 600
+MAX_JSON = 8 * 1024 * 1024          # recados com imagem
+MAX_VIDEO = 4 * 1024 * 1024 * 1024  # 4 GB
+
+RE_DATA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+RE_VIDEO = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+RE_ID = re.compile(r"^[a-f0-9]{16}$")
+
+# ---------------------------------------------------------------- ferramentas
+def _int(lo, hi):
+    def f(v):
+        n = int(v)
+        if not lo <= n <= hi:
+            raise ValueError
+        return n
+    return f
+
+
+def _data(v):
+    if not RE_DATA.match(v):
+        raise ValueError
+    dt.date.fromisoformat(v)
+    return v
+
+
+def _video(v):
+    if not RE_VIDEO.match(v):
+        raise ValueError
+    return v
+
+
+FERRAMENTAS = {
+    "canal_resumo": (ferr.canal_resumo, {}),
+    "listar_videos": (ferr.listar_videos, {"limite": _int(1, 200)}),
+    "metricas_diarias": (ferr.metricas_diarias, {"inicio": _data, "fim": _data}),
+    "metricas_por_video": (ferr.metricas_por_video, {"inicio": _data, "fim": _data, "limite": _int(1, 200)}),
+    "melhores_videos": (ferr.melhores_videos, {"inicio": _data, "fim": _data, "top": _int(1, 200)}),
+    "curva_retencao": (ferr.curva_retencao, {"video_id": _video, "inicio": _data, "fim": _data}),
+    "fontes_de_trafego": (ferr.fontes_de_trafego, {"inicio": _data, "fim": _data, "video_id": _video}),
+    "shorts_vs_longos": (ferr.shorts_vs_longos, {"inicio": _data, "fim": _data}),
+    "comparar_periodos": (ferr.comparar_periodos, {"dias": _int(1, 365)}),
+    "melhor_dia_para_postar": (ferr.melhor_dia_para_postar, {"limite": _int(1, 200)}),
+}
+_cache: dict = {}
+_cache_lock = threading.Lock()
+
+
+def chamar(nome: str, args: dict, fresco: bool = False):
+    func, campos = FERRAMENTAS[nome]
+    limpos = {}
+    for k, v in args.items():
+        if k not in campos or v in (None, ""):
+            continue
+        try:
+            limpos[k] = campos[k](str(v))
+        except (ValueError, TypeError):
+            raise ErroHTTP(400, f"Valor inválido em {k}.")
+    chave = nome + json.dumps(limpos, sort_keys=True)
+    agora = time.time()
+    with _cache_lock:
+        hit = _cache.get(chave)
+    if hit and not fresco and agora - hit[0] < CACHE_SEG:
+        return hit[1], hit[0]
+    try:
+        res = func(**limpos)
+    except ToolError as e:
+        raise ErroHTTP(502, str(e))
+    with _cache_lock:
+        _cache[chave] = (agora, res)
+        if len(_cache) > 500:
+            for k in sorted(_cache, key=lambda k: _cache[k][0])[:100]:
+                _cache.pop(k, None)
+    return res, agora
+
+
+# ---------------------------------------------------------------- armazenamento
+_lock_arq = threading.Lock()
+
+
+def ler(nome, padrao):
+    p = DADOS / nome
+    with _lock_arq:
+        if not p.exists():
+            return padrao
+        try:
+            return json.loads(p.read_text("utf-8"))
+        except Exception:
+            return padrao
+
+
+def gravar(nome, obj):
+    p = DADOS / nome
+    tmp = p.with_suffix(".tmp")
+    with _lock_arq:
+        tmp.write_text(json.dumps(obj, ensure_ascii=False), "utf-8")
+        os.replace(tmp, p)
+
+
+def alterar(nome, padrao, fn):
+    """Lê, altera e grava sob a mesma trava (evita perder escrita concorrente)."""
+    p = DADOS / nome
+    with _lock_arq:
+        try:
+            atual = json.loads(p.read_text("utf-8")) if p.exists() else padrao
+        except Exception:
+            atual = padrao
+        resultado = fn(atual)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(atual, ensure_ascii=False), "utf-8")
+        os.replace(tmp, p)
+    return resultado
+
+
+def novo_id():
+    return secrets.token_hex(8)
+
+
+def agora_iso():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def txt(v, n):
+    return str(v or "")[:n]
+
+
+def num(v, lo=0, hi=10**9):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return 0
+    return max(lo, min(hi, round(x, 1)))
+
+
+# ---------------------------------------------------------------- login
+_falhas: dict = {}
+
+
+def assinar(nome):
+    corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + SESSAO_DIAS * 86400}).encode()).decode()
+    sig = hmac.new(CHAVE, corpo.encode(), hashlib.sha256).hexdigest()
+    return f"{corpo}.{sig}"
+
+
+def ler_sessao(valor):
+    try:
+        corpo, sig = valor.rsplit(".", 1)
+        if not hmac.compare_digest(sig, hmac.new(CHAVE, corpo.encode(), hashlib.sha256).hexdigest()):
+            return None
+        d = json.loads(base64.urlsafe_b64decode(corpo))
+        return d["n"] if d["e"] > time.time() else None
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- medição das avaliações
+_medindo = threading.Lock()
+
+
+def medir_avaliacoes():
+    if not _medindo.acquire(blocking=False):
+        return
+    try:
+        hoje = dt.date.today()
+        for a in ler("avaliacoes.json", []):
+            if not a.get("video_id") or not a.get("publicado"):
+                continue
+            pub = dt.date.fromisoformat(a["publicado"])
+            patch = {}
+            for chave, dias, espera in (("real7", 7, 9), ("real28", 28, 30)):
+                if a.get(chave) or pub + dt.timedelta(days=espera) > hoje:
+                    continue
+                try:
+                    linhas = ferr.metricas_por_video(pub.isoformat(), (pub + dt.timedelta(days=dias - 1)).isoformat(), 200)
+                except ToolError:
+                    return
+                r = next((l for l in linhas if l.get("video") == a["video_id"]), {})
+                patch[chave] = {"views": r.get("views", 0), "pct": round(r.get("averageViewPercentage", 0) or 0, 1),
+                                "inscritos": r.get("subscribersGained", 0), "curtidas": r.get("likes", 0),
+                                "medido_em": hoje.isoformat()}
+            if patch:
+                def aplicar(lista, i=a["id"], p=patch):
+                    for x in lista:
+                        if x.get("id") == i:
+                            x.update(p)
+                alterar("avaliacoes.json", [], aplicar)
+    finally:
+        _medindo.release()
+
+
+def limpar_avaliacao(corpo, autor):
+    r = corpo.get("resultado") or {}
+    mudar = []
+    for m in (r.get("mudar") or [])[:8]:
+        if isinstance(m, dict):
+            mudar.append({"o_que": txt(m.get("o_que"), 300), "por_que": txt(m.get("por_que"), 500), "como": txt(m.get("como"), 500)})
+        else:
+            mudar.append({"o_que": txt(m, 300), "por_que": "", "como": ""})
+    return {
+        "id": novo_id(), "autor": txt(autor, 40), "criado_em": agora_iso(),
+        "titulo": txt(corpo.get("titulo"), 150) or "(sem título)", "tipo": "longo" if corpo.get("tipo") == "longo" else "short",
+        "duracao_s": int(num(corpo.get("duracao_s"), 0, 86400)) or None, "roteiro": txt(corpo.get("roteiro"), 4000),
+        "nota": int(num(r.get("nota"), 0, 100)), "previsao_views_7d": int(num(r.get("previsao_views_7d"))),
+        "previsao_pct_assistida": num(r.get("previsao_pct_assistida"), 0, 100),
+        "resumo": txt(r.get("resumo"), 800), "pontos_fortes": [txt(x, 300) for x in (r.get("pontos_fortes") or [])[:8]],
+        "mudar": mudar, "gancho_sugerido": txt(r.get("gancho_sugerido"), 400),
+        "titulos": [txt(x, 150) for x in (r.get("titulos") or [])[:5]], "parecido_com": txt(r.get("parecido_com"), 150),
+        "video_id": None, "publicado": None, "real7": None, "real28": None,
+    }
+
+
+# ---------------------------------------------------------------- recados
+RE_IMG = re.compile(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
+
+
+# ---------------------------------------------------------------- agendador de upload
+def upload_configurado():
+    return bool(os.environ.get("YT_UPLOAD_REFRESH_TOKEN"))
+
+
+def _token_upload():
+    cli = ler_cliente()
+    r = post_form("https://oauth2.googleapis.com/token", {
+        "client_id": cli["client_id"], "client_secret": cli["client_secret"],
+        "refresh_token": os.environ["YT_UPLOAD_REFRESH_TOKEN"], "grant_type": "refresh_token"})
+    return r["access_token"]
+
+
+def _marcar(id_, **campos):
+    def f(lista):
+        for x in lista:
+            if x["id"] == id_:
+                x.update(campos)
+    alterar("agendamentos.json", [], f)
+
+
+def enviar_para_youtube(item, caminho: Path, tipo: str):
+    try:
+        tok = _token_upload()
+        meta = {
+            "snippet": {"title": item["titulo"], "description": item["descricao"], "tags": item["tags"], "categoryId": "27"},
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+        }
+        if item.get("publicar_em"):
+            meta["status"]["publishAt"] = item["publicar_em"]
+        tam = caminho.stat().st_size
+        c = http.client.HTTPSConnection("www.googleapis.com", timeout=600)
+        c.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+                  body=json.dumps(meta).encode(), headers={
+                      "Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8",
+                      "X-Upload-Content-Length": str(tam), "X-Upload-Content-Type": tipo})
+        r = c.getresponse()
+        corpo = r.read()
+        local = r.getheader("Location")
+        c.close()
+        if r.status != 200 or not local:
+            raise RuntimeError(f"Google recusou o início do envio ({r.status}): {corpo[:300].decode(errors='replace')}")
+        u = urllib.parse.urlparse(local)
+        c = http.client.HTTPSConnection(u.netloc, timeout=3600)
+        with caminho.open("rb") as f:
+            c.request("PUT", f"{u.path}?{u.query}", body=f, headers={"Content-Type": tipo, "Content-Length": str(tam)})
+            r = c.getresponse()
+            corpo = r.read()
+        c.close()
+        if r.status not in (200, 201):
+            raise RuntimeError(f"Google recusou o vídeo ({r.status}): {corpo[:300].decode(errors='replace')}")
+        vid = json.loads(corpo).get("id")
+        _marcar(item["id"], status="agendado" if item.get("publicar_em") else "enviado", video_id=vid, terminado_em=agora_iso())
+    except Exception as e:  # noqa: BLE001 - a mensagem vai para a tela
+        _marcar(item["id"], status="erro", erro=str(e)[:500], terminado_em=agora_iso())
+    finally:
+        try:
+            caminho.unlink()
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- HTTP
+class ErroHTTP(Exception):
+    def __init__(self, codigo, msg):
+        super().__init__(msg)
+        self.codigo, self.msg = codigo, msg
+
+
+class Painel(BaseHTTPRequestHandler):
+    server_version = "painel"
+    sys_version = ""
+
+    def log_message(self, fmt, *a):
+        pass
+
+    # ---- utilidades
+    def ip(self):
+        return self.headers.get("X-Real-IP") or self.client_address[0]
+
+    def responder(self, codigo, obj=None, cabecalhos=None, bruto=None, tipo="application/json; charset=utf-8"):
+        corpo = bruto if bruto is not None else json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (cabecalhos or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(corpo)
+
+    def usuario(self):
+        for parte in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = parte.strip().partition("=")
+            if k == COOKIE:
+                return ler_sessao(v)
+        return None
+
+    def corpo_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_JSON:
+            raise ErroHTTP(413, "Envio grande demais.")
+        try:
+            return json.loads(self.rfile.read(n) or b"{}")
+        except json.JSONDecodeError:
+            raise ErroHTTP(400, "JSON inválido.")
+
+    # ---- roteamento
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        self.rotear("GET")
+
+    def do_POST(self):
+        self.rotear("POST")
+
+    def do_PATCH(self):
+        self.rotear("PATCH")
+
+    def do_DELETE(self):
+        self.rotear("DELETE")
+
+    def rotear(self, metodo):
+        url = urllib.parse.urlparse(self.path)
+        caminho = url.path
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        try:
+            if not caminho.startswith("/api/"):
+                if metodo != "GET":
+                    raise ErroHTTP(405, "Método não permitido.")
+                return self.estatico(caminho)
+            if metodo != "GET" and self.headers.get("X-Painel") != "1":
+                raise ErroHTTP(403, "Pedido recusado.")  # barra formulários de outros sites (CSRF)
+            if caminho == "/api/login" and metodo == "POST":
+                return self.login()
+            nome = self.usuario()
+            if not nome:
+                raise ErroHTTP(401, "Entre com a senha do painel.")
+            self.nome = nome
+            partes = caminho.strip("/").split("/")[1:]
+            alvo = partes[0] if partes else ""
+            if alvo == "eu":
+                return self.responder(200, {"nome": nome, "upload": upload_configurado()})
+            if alvo == "sair" and metodo == "POST":
+                return self.responder(200, {"ok": True}, {"Set-Cookie": f"{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"})
+            if alvo == "dados" and metodo == "GET" and len(partes) == 2 and partes[1] in FERRAMENTAS:
+                res, quando = chamar(partes[1], q, fresco=q.get("fresco") == "1")
+                return self.responder(200, {"dados": res, "em": int(quando * 1000)})
+            if alvo == "avaliacoes":
+                return self.avaliacoes(metodo, partes[1:])
+            if alvo == "recados":
+                return self.recados(metodo, partes[1:])
+            if alvo == "agendamentos":
+                return self.agendamentos(metodo, partes[1:], q)
+            raise ErroHTTP(404, "Não encontrado.")
+        except ErroHTTP as e:
+            self.responder(e.codigo, {"erro": e.msg})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:  # noqa: BLE001
+            print("erro:", repr(e), flush=True)
+            self.responder(500, {"erro": "Erro interno no painel."})
+
+    def estatico(self, caminho):
+        if caminho in ("", "/"):
+            caminho = "/index.html"
+        alvo = (PAGINAS / caminho.lstrip("/")).resolve()
+        if PAGINAS not in alvo.parents or not alvo.is_file():
+            raise ErroHTTP(404, "Página não encontrada.")
+        tipo = mimetypes.guess_type(alvo.name)[0] or "application/octet-stream"
+        if tipo.startswith("text/") or tipo == "application/javascript":
+            tipo += "; charset=utf-8"
+        self.responder(200, bruto=alvo.read_bytes(), tipo=tipo)
+
+    def login(self):
+        ip, agora = self.ip(), time.time()
+        recentes = [t for t in _falhas.get(ip, []) if agora - t < 600]
+        if len(recentes) >= 6:
+            raise ErroHTTP(429, "Muitas tentativas. Espere 10 minutos.")
+        d = self.corpo_json()
+        nome = txt(d.get("nome"), 30).strip()
+        if not nome:
+            raise ErroHTTP(400, "Diga seu nome.")
+        if not hmac.compare_digest(str(d.get("senha", "")).encode(), SENHA.encode()):
+            _falhas[ip] = recentes + [agora]
+            time.sleep(1)
+            raise ErroHTTP(401, "Senha errada.")
+        _falhas.pop(ip, None)
+        ck = f"{COOKIE}={assinar(nome)}; Path=/; Max-Age={SESSAO_DIAS * 86400}; HttpOnly; Secure; SameSite=Lax"
+        self.responder(200, {"nome": nome, "upload": upload_configurado()}, {"Set-Cookie": ck})
+
+    # ---- avaliações
+    def avaliacoes(self, metodo, resto):
+        if metodo == "GET" and not resto:
+            threading.Thread(target=medir_avaliacoes, daemon=True).start()
+            return self.responder(200, {"itens": sorted(ler("avaliacoes.json", []), key=lambda a: a["criado_em"], reverse=True)})
+        if metodo == "POST" and not resto:
+            item = limpar_avaliacao(self.corpo_json(), self.nome)
+            alterar("avaliacoes.json", [], lambda l: l.append(item))
+            return self.responder(200, item)
+        if len(resto) == 1 and RE_ID.match(resto[0]):
+            id_ = resto[0]
+            if metodo == "DELETE":
+                alterar("avaliacoes.json", [], lambda l: l.__setitem__(slice(None), [x for x in l if x.get("id") != id_]))
+                return self.responder(200, {"ok": True})
+            if metodo == "PATCH":
+                d = self.corpo_json()
+                vid = d.get("video_id")
+                if not isinstance(vid, str) or not RE_VIDEO.match(vid):
+                    raise ErroHTTP(400, "Vídeo inválido.")
+                vids, _ = chamar("listar_videos", {"limite": "200"})
+                v = next((x for x in vids if x["id"] == vid), None)
+                if not v:
+                    raise ErroHTTP(404, "Esse vídeo não está entre os publicados do canal.")
+                alterar("avaliacoes.json", [], lambda l: [x.update(video_id=vid, publicado=v["publicado"]) for x in l if x.get("id") == id_])
+                threading.Thread(target=medir_avaliacoes, daemon=True).start()
+                return self.responder(200, {"ok": True})
+        raise ErroHTTP(404, "Não encontrado.")
+
+    # ---- recados
+    def recados(self, metodo, resto):
+        pasta = DADOS / "recados_img"
+        if metodo == "GET" and not resto:
+            itens = ler("recados.json", [])[-300:]
+            return self.responder(200, {"itens": itens, "eu": self.nome})
+        if metodo == "GET" and len(resto) == 2 and resto[0] == "img" and re.fullmatch(r"[a-f0-9]{16}\.(jpg|png|webp)", resto[1]):
+            p = pasta / resto[1]
+            if not p.is_file():
+                raise ErroHTTP(404, "Imagem não encontrada.")
+            tipo = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}[resto[1].rsplit(".", 1)[1]]
+            return self.responder(200, bruto=p.read_bytes(), tipo=tipo, cabecalhos={"Cache-Control": "private, max-age=86400"})
+        if metodo == "POST" and not resto:
+            d = self.corpo_json()
+            texto = txt(d.get("texto"), 4000).strip()
+            img = d.get("imagem")
+            item = {"id": novo_id(), "autor": self.nome, "texto": texto, "imagem": None, "criado_em": agora_iso()}
+            if img:
+                m = RE_IMG.match(str(img))
+                if not m:
+                    raise ErroHTTP(400, "Imagem inválida.")
+                dados = base64.b64decode(m.group(2))
+                if len(dados) > 5 * 1024 * 1024:
+                    raise ErroHTTP(413, "Imagem grande demais.")
+                ext = {"jpeg": "jpg", "png": "png", "webp": "webp"}[m.group(1)]
+                pasta.mkdir(exist_ok=True)
+                (pasta / f"{item['id']}.{ext}").write_bytes(dados)
+                item["imagem"] = f"/api/recados/img/{item['id']}.{ext}"
+            if not texto and not item["imagem"]:
+                raise ErroHTTP(400, "Recado vazio.")
+            alterar("recados.json", [], lambda l: l.append(item))
+            return self.responder(200, item)
+        if metodo == "DELETE" and len(resto) == 1 and RE_ID.match(resto[0]):
+            id_ = resto[0]
+
+            def tirar(l):
+                alvo = next((x for x in l if x.get("id") == id_), None)
+                if not alvo:
+                    return "sumiu"
+                if alvo.get("autor") != self.nome:
+                    return "outro"
+                l.remove(alvo)
+                return alvo
+            r = alterar("recados.json", [], tirar)
+            if r == "outro":
+                raise ErroHTTP(403, "Só quem escreveu pode apagar.")
+            if isinstance(r, dict) and r.get("imagem"):
+                try:
+                    (pasta / r["imagem"].rsplit("/", 1)[1]).unlink()
+                except OSError:
+                    pass
+            return self.responder(200, {"ok": True})
+        raise ErroHTTP(404, "Não encontrado.")
+
+    # ---- agendador
+    def agendamentos(self, metodo, resto, q):
+        if metodo == "GET" and not resto:
+            return self.responder(200, {"configurado": upload_configurado(),
+                                        "itens": sorted(ler("agendamentos.json", []), key=lambda a: a["criado_em"], reverse=True)[:50]})
+        if metodo == "POST" and not resto:
+            if not upload_configurado():
+                raise ErroHTTP(503, "O agendador ainda não foi configurado na VPS (veja o README).")
+            tam = int(self.headers.get("Content-Length") or 0)
+            tipo = self.headers.get("Content-Type", "")
+            if not tipo.startswith("video/"):
+                raise ErroHTTP(400, "Envie um arquivo de vídeo.")
+            if not 0 < tam <= MAX_VIDEO:
+                raise ErroHTTP(413, "O vídeo precisa ter até 4 GB.")
+            titulo = txt(q.get("titulo"), 100).strip()
+            if not titulo:
+                raise ErroHTTP(400, "Falta o título.")
+            publicar = q.get("publicar_em") or None
+            if publicar:
+                try:
+                    quando = dt.datetime.fromisoformat(publicar.replace("Z", "+00:00"))
+                except ValueError:
+                    raise ErroHTTP(400, "Data de publicação inválida.")
+                if quando.tzinfo is None or quando < dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=15):
+                    raise ErroHTTP(400, "Escolha uma data pelo menos 15 minutos no futuro.")
+                publicar = quando.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            tags = [t.strip()[:30] for t in txt(q.get("tags"), 400).split(",") if t.strip()][:15]
+            item = {"id": novo_id(), "autor": self.nome, "criado_em": agora_iso(), "titulo": titulo,
+                    "descricao": txt(q.get("descricao"), 4800), "tags": tags, "publicar_em": publicar,
+                    "arquivo": txt(q.get("arquivo"), 120), "tamanho": tam, "status": "recebendo", "video_id": None}
+            tmp = DADOS / "envios"
+            tmp.mkdir(exist_ok=True)
+            caminho = tmp / f"{item['id']}.bin"
+            alterar("agendamentos.json", [], lambda l: l.append(item))
+            falta = tam
+            with caminho.open("wb") as f:
+                while falta:
+                    bloco = self.rfile.read(min(1 << 20, falta))
+                    if not bloco:
+                        break
+                    f.write(bloco)
+                    falta -= len(bloco)
+            if falta:
+                caminho.unlink(missing_ok=True)
+                _marcar(item["id"], status="erro", erro="O envio foi interrompido.")
+                raise ErroHTTP(400, "O envio foi interrompido.")
+            _marcar(item["id"], status="enviando")
+            threading.Thread(target=enviar_para_youtube, args=(item, caminho, tipo), daemon=True).start()
+            return self.responder(200, {"ok": True, "id": item["id"]})
+        if metodo == "DELETE" and len(resto) == 1 and RE_ID.match(resto[0]):
+            id_ = resto[0]
+            alterar("agendamentos.json", [], lambda l: l.__setitem__(slice(None), [x for x in l if not (x["id"] == id_ and x["status"] in ("erro", "agendado", "enviado"))]))
+            return self.responder(200, {"ok": True})
+        raise ErroHTTP(404, "Não encontrado.")
+
+
+def main():
+    if len(SENHA) < 8:
+        raise SystemExit("Defina PAINEL_SENHA com pelo menos 8 caracteres.")
+    if len(CHAVE) < 32:
+        raise SystemExit("Defina PAINEL_CHAVE com pelo menos 32 caracteres aleatórios.")
+    DADOS.mkdir(parents=True, exist_ok=True)
+    # se o serviço reiniciou no meio de um envio, marca como erro
+    alterar("agendamentos.json", [], lambda l: [x.update(status="erro", erro="O servidor reiniciou durante o envio.")
+                                                  for x in l if x.get("status") in ("recebendo", "enviando")])
+    for p in (DADOS / "envios").glob("*.bin") if (DADOS / "envios").exists() else []:
+        p.unlink(missing_ok=True)
+    srv = ThreadingHTTPServer((HOST, PORTA), Painel)
+    srv.daemon_threads = True
+    print(f"Painel em http://{HOST}:{PORTA}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

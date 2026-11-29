@@ -1,0 +1,952 @@
+(function(){
+"use strict";
+const $ = (id) => document.getElementById(id);
+const fmt = new Intl.NumberFormat("pt-BR");
+const fmt1 = new Intl.NumberFormat("pt-BR",{maximumFractionDigits:1});
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+const safeId = (id) => /^[A-Za-z0-9_-]{6,20}$/.test(String(id||"")) ? String(id) : null;
+const store = { get(k,d){ try{ const v = localStorage.getItem(k); return v==null?d:v; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} } };
+
+const SOURCE_NAMES = {SHORTS:"Feed de Shorts",YT_SEARCH:"Busca do YouTube",YT_CHANNEL:"Página do canal",SUBSCRIBER:"Inscritos (início e feed)",YT_OTHER_PAGE:"Outras páginas do YouTube",NO_LINK_OTHER:"Direto ou desconhecido",NOTIFICATION:"Notificações",RELATED_VIDEO:"Vídeos sugeridos",PLAYLIST:"Playlists",EXT_URL:"Sites e apps externos",END_SCREEN:"Tela final",HASHTAGS:"Hashtags",ADVERTISING:"Anúncios",ANNOTATION:"Cards",CAMPAIGN_CARD:"Campanhas",SOUND_PAGE:"Página de áudio",LIVE_REDIRECT:"Redirecionamento de live",VIDEO_REMIXES:"Remixes",PRODUCT_PAGE:"Página de produto",SHORTS_CONTENT_LINKS:"Links em Shorts"};
+const TYPE_NAMES = {shorts:"Shorts",videoOnDemand:"Vídeos longos",liveStream:"Lives",creatorContentTypeUnspecified:"Outros",story:"Stories"};
+const DAYS = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
+
+// ---------- estado ----------
+const S = {
+  mode: store.get("bc.mode","simples"),
+  tab: store.get("bc.tab","geral"),
+  days: Number(store.get("bc.days","28")) || 28,
+  ans: "simples",
+  data: {}, // key -> {status, rows, err, at}
+};
+const KEYS = ["canal","videos","diarias","porVideo","melhores","tipos","fontes","dia","comp"];
+KEYS.forEach(k => S.data[k] = {status:"loading", rows:null, err:null, at:null});
+
+function dateStr(d){ return d.toISOString().slice(0,10); }
+function range(days){ const end = new Date(Date.now() - 86400000); const start = new Date(end.getTime() - (days-1)*86400000); return {inicio:dateStr(start), fim:dateStr(end)}; }
+
+// Converte a resposta do conector em linhas
+function toRows(result){
+  const p = result && result.payload;
+  if (Array.isArray(p)) return p;
+  if (p && typeof p === "object"){
+    for (const k of ["rows","data","items","result","results","videos","dias"]) if (Array.isArray(p[k])) return p[k];
+    const texts = (result.content||[]).filter(b => b && b.type === "text");
+    if (texts.length > 1){
+      const out = []; for (const b of texts){ try{ out.push(JSON.parse(b.text)); }catch(e){} }
+      if (out.length) return out;
+    }
+    return p;
+  }
+  const texts = (result && result.content || []).filter(b => b && b.type === "text");
+  const out = [];
+  for (const b of texts){ try{ const j = JSON.parse(b.text); if (Array.isArray(j)) out.push(...j); else out.push(j); }catch(e){} }
+  return out.length === 1 && !Array.isArray(out[0]) && texts.length === 1 ? out[0] : out;
+}
+const asArr = (v) => Array.isArray(v) ? v : (v && typeof v === "object" ? [v] : []);
+
+
+// ---------- conversa com o servidor ----------
+async function api(path, opts){
+  opts = opts || {};
+  const headers = Object.assign({"X-Painel":"1"}, opts.json !== undefined ? {"Content-Type":"application/json"} : {}, opts.headers || {});
+  let r;
+  try{
+    r = await fetch(path, {method: opts.method || "GET", headers, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body, credentials:"same-origin"});
+  }catch(e){ throw {code:"rede", message:"Sem conexão com o painel."}; }
+  let j = null; try{ j = await r.json(); }catch(e){}
+  if (r.status === 401 && !path.endsWith("/login")) showLogin();
+  if (!r.ok) throw {code:"http_" + r.status, status:r.status, message:(j && j.erro) || ("Erro " + r.status)};
+  return j;
+}
+function errCopy(e){
+  const c = e && e.code;
+  if (c === "rede") return "Sem conexão com o painel. Confira a internet e clique em Atualizar.";
+  if (c === "http_401") return "Entre com a senha do painel.";
+  if (c === "http_502") return "O YouTube devolveu um erro: " + (e.message || "sem detalhe") + ". Se for de autorização, rode o autorizar.py de novo (README).";
+  if (c === "http_429") return e.message;
+  return (e && e.message) || "Não deu para buscar os dados agora. Clique em Atualizar.";
+}
+const DENIALS = new Set(["http_401"]);
+let rq = 0;
+function scheduleRender(){ if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); }
+function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
+
+function inputs(){
+  const r = range(S.days);
+  return {
+    canal:["canal_resumo", {}],
+    videos:["listar_videos", {limite:50}],
+    diarias:["metricas_diarias", r],
+    porVideo:["metricas_por_video", {...r, limite:50}],
+    melhores:["melhores_videos", {...r, top:20}],
+    tipos:["shorts_vs_longos", r],
+    fontes:["fontes_de_trafego", r],
+    dia:["melhor_dia_para_postar", {limite:60}],
+    comp:["comparar_periodos", {dias:S.days}],
+  };
+}
+let loadGen = 0;
+function loadAll(fresh){
+  const gen = ++loadGen, map = inputs();
+  for (const k of KEYS){
+    const [tool, args] = map[k];
+    const qs = new URLSearchParams(Object.entries(args).map(([a,b]) => [a, String(b)]));
+    if (fresh) qs.set("fresco","1");
+    S.data[k] = {...S.data[k], status:"loading"};
+    api("/api/dados/" + tool + "?" + qs).then(j => {
+      if (gen !== loadGen) return;
+      S.data[k] = {status:"ok", rows:j.dados, err:null, at:j.em};
+      scheduleRender();
+    }, e => {
+      if (gen !== loadGen) return;
+      const d = S.data[k];
+      S.data[k] = {status:"error", rows: DENIALS.has(e.code) ? null : d.rows, err:e, at:d.at};
+      scheduleRender();
+    });
+  }
+  scheduleRender();
+}
+
+// ---------- abas ----------
+const TABS_SIMPLE = [["geral","Visão geral"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendar upload"]];
+const TABS_DETAIL = [["geral","Visão geral"],["videos","Vídeos"],["audiencia","Audiência"],["retencao","Retenção"],["recs","Recomendações"],["antes","Antes de postar · teste"],["chat","Pergunte ao Claude"],["recados","Recados"],["agendar","Agendar upload"]];
+function renderTabs(){
+  const list = S.mode === "detalhado" ? TABS_DETAIL : TABS_SIMPLE;
+  if (!list.some(t => t[0] === S.tab)) S.tab = "geral";
+  const nav = $("tabs"); nav.textContent = "";
+  for (const [id,label] of list){
+    const b = document.createElement("button");
+    b.setAttribute("role","tab"); b.textContent = label;
+    if (id === "recados" && rcUnread && S.tab !== "recados"){ const d = document.createElement("span"); d.className = "dot"; d.title = "Recado novo"; b.appendChild(d); }
+    b.setAttribute("aria-selected", String(id === S.tab));
+    b.onclick = () => { S.tab = id; store.set("bc.tab", id); renderTabs(); render(); };
+    nav.appendChild(b);
+  }
+  document.querySelectorAll("section[data-tab]").forEach(s => { s.hidden = s.dataset.tab !== S.tab; });
+  $("modeSimple").setAttribute("aria-pressed", String(S.mode === "simples"));
+  $("modeDetail").setAttribute("aria-pressed", String(S.mode === "detalhado"));
+  $("simpleSummary").hidden = S.mode !== "simples";
+  $("detailCharts").hidden = S.mode !== "detalhado";
+}
+
+// ---------- gráficos ----------
+function niceMax(v){ if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v/p; return (m<=1?1:m<=2?2:m<=5?5:10)*p; }
+function shortDate(s){ const [y,m,d] = String(s).split("-"); return d && m ? d + "/" + m : String(s); }
+
+function barChart(el, labels, series, opts){
+  opts = opts || {};
+  const W = Math.max(260, el.clientWidth || 600), H = opts.h || 190, L = 36, R = 8, T = 10, B = 24;
+  const nPts = labels.length;
+  if (!nPts){ el.innerHTML = '<div class="empty">Sem dados no período.</div>'; return; }
+  const stacked = !!opts.mirror; // série 0 para cima, série 1 para baixo
+  const maxUp = Math.max(0, ...series[0].values);
+  const maxDn = stacked ? Math.max(0, ...series[1].values) : 0;
+  const top = niceMax(maxUp), bot = stacked ? niceMax(maxDn || 0.0001) * (maxDn ? 1 : 0) : 0;
+  const ih = H - T - B, iw = W - L - R;
+  const scale = ih / (top + bot || 1);
+  const y0 = T + top*scale;
+  const bw = iw / nPts, gap = Math.min(4, bw*0.25);
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(opts.label||"gráfico")}">`;
+  const ticks = top < 4 ? [0, top] : [0, top/2, top];
+  for (const t of ticks){ const y = y0 - t*scale; s += `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+3}" text-anchor="end">${esc(fmt.format(Math.round(t)))}</text>`; }
+  if (bot){ const y = y0 + bot*scale; s += `<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+3}" text-anchor="end">-${esc(fmt.format(Math.round(bot)))}</text>`; }
+  const every = Math.ceil(nPts / Math.max(2, Math.floor(iw/56)));
+  for (let i=0;i<nPts;i++){
+    const x = L + i*bw + gap/2, w = Math.max(1, bw-gap);
+    const v = series[0].values[i];
+    const h = v*scale;
+    s += `<rect x="${x}" y="${y0-h}" width="${w}" height="${Math.max(h, v>0?1:0)}" rx="2" fill="${series[0].color||"var(--accent)"}"/>`;
+    if (stacked){ const v2 = series[1].values[i]; s += `<rect x="${x}" y="${y0}" width="${w}" height="${v2*scale}" rx="2" fill="${series[1].color||"var(--bad)"}"/>`; }
+    if (i % every === 0) s += `<text x="${x+w/2}" y="${H-6}" text-anchor="middle">${esc(opts.xfmt ? opts.xfmt(labels[i]) : labels[i])}</text>`;
+  }
+  s += `<line x1="${L}" x2="${W-R}" y1="${y0}" y2="${y0}" stroke="var(--muted)" stroke-opacity=".5"/>`;
+  s += `<rect class="hit" x="${L}" y="${T}" width="${iw}" height="${ih}" fill="transparent"/></svg><div class="tip" hidden></div>`;
+  el.innerHTML = s;
+  const tip = el.querySelector(".tip"), svg = el.querySelector("svg");
+  svg.addEventListener("mousemove", (ev) => {
+    const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * (W / r.width);
+    const i = Math.min(nPts-1, Math.max(0, Math.floor((px - L)/bw)));
+    const parts = [opts.tipLabel ? opts.tipLabel(labels[i]) : labels[i]];
+    series.forEach(se => parts.push(se.name + ": " + fmt.format(se.values[i])));
+    tip.textContent = parts.join(" · ");
+    tip.hidden = false;
+    const cx = (L + i*bw + bw/2) * (r.width / W);
+    tip.style.left = Math.min(Math.max(cx, 70), r.width - 70) + "px";
+    tip.style.top = (T + 4) + "px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.hidden = true; });
+}
+
+function lineChart(el, pts, opts){
+  const W = Math.max(260, el.clientWidth || 600), H = 220, L = 40, R = 10, T = 12, B = 26;
+  if (!pts.length){ el.innerHTML = '<div class="empty">Sem dados de retenção para este vídeo ainda.</div>'; return; }
+  const iw = W-L-R, ih = H-T-B;
+  const maxY = Math.max(1, ...pts.map(p => p.a));
+  const X = (r) => L + r*iw, Y = (v) => T + ih - (v/maxY)*ih;
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Curva de retenção">`;
+  for (const t of [0, 0.25, 0.5, 0.75, 1]){ s += `<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(t)+3}" text-anchor="end">${t*100}%</text>`; }
+  for (const t of [0, 0.25, 0.5, 0.75, 1]){ const lbl = opts.dur ? Math.round(t*opts.dur) + "s" : (t*100)+"%"; s += `<text x="${X(t)}" y="${H-8}" text-anchor="middle">${esc(lbl)}</text>`; }
+  const path = (key) => pts.map((p,i) => (i?"L":"M") + X(p.x).toFixed(1) + " " + Y(p[key]).toFixed(1)).join(" ");
+  s += `<path d="${path("a")} L ${X(pts[pts.length-1].x)} ${Y(0)} L ${X(pts[0].x)} ${Y(0)} Z" fill="var(--accent)" fill-opacity=".12"/>`;
+  s += `<path d="${path("a")}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+  s += `<path d="${path("rel")}" fill="none" stroke="var(--chart2)" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+  if (opts.drop != null){ const x = X(opts.drop); s += `<line x1="${x}" x2="${x}" y1="${T}" y2="${T+ih}" stroke="var(--bad)" stroke-dasharray="2 3"/><text x="${Math.min(x+4, W-R-60)}" y="${T+10}" style="fill:var(--bad)" text-anchor="start">maior queda</text>`; }
+  s += `<rect x="${L}" y="${T}" width="${iw}" height="${ih}" fill="transparent"/></svg><div class="tip" hidden></div>`;
+  el.innerHTML = s;
+  const tip = el.querySelector(".tip"), svg = el.querySelector("svg");
+  svg.addEventListener("mousemove", (ev) => {
+    const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * (W / r.width);
+    const rx = Math.min(1, Math.max(0, (px - L)/iw));
+    let best = pts[0]; for (const p of pts) if (Math.abs(p.x-rx) < Math.abs(best.x-rx)) best = p;
+    const when = opts.dur ? Math.round(best.x*opts.dur) + "s" : Math.round(best.x*100) + "% do vídeo";
+    tip.textContent = when + " · " + Math.round(best.a*100) + "% assistindo · " + Math.round(best.rel*100) + "% vs parecidos";
+    tip.hidden = false; tip.style.left = Math.min(Math.max(X(best.x)*(r.width/W), 90), r.width-90) + "px"; tip.style.top = (Y(best.a)*(r.height/H)) + "px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.hidden = true; });
+}
+
+function hbars(el, items, valueFmt){
+  if (!items.length){ el.innerHTML = '<div class="empty">Sem dados no período.</div>'; return; }
+  const max = Math.max(...items.map(i => i.v), 1);
+  el.className = "hbar"; el.textContent = "";
+  for (const it of items){
+    const a = document.createElement("span"); a.textContent = it.label;
+    const b = document.createElement("span"); b.className = "num"; b.textContent = valueFmt(it);
+    const t = document.createElement("div"); t.className = "track";
+    const f = document.createElement("div"); f.className = "fill"; f.style.width = (it.v/max*100).toFixed(1) + "%";
+    if (it.color) f.style.background = it.color;
+    t.appendChild(f); el.append(a,b,t);
+  }
+}
+
+// ---------- dados derivados ----------
+function videosMerged(){
+  const pv = asArr(S.data.porVideo.rows), best = asArr(S.data.melhores.rows), all = asArr(S.data.videos.rows);
+  const notaBy = {}; best.forEach(b => { notaBy[b.video] = b; });
+  const shortBy = {}; all.forEach(v => { shortBy[v.id] = v.short; });
+  return pv.map(v => {
+    const b = notaBy[v.video] || {};
+    const isShort = shortBy[v.video] != null ? !!shortBy[v.video] : n(v.duracao_s) <= 180;
+    const views = n(v.views);
+    return {
+      id: v.video, titulo: v.titulo || "(sem título)", publicado: v.publicado || "", dur: n(v.duracao_s), short: isShort,
+      views, minutos: n(v.estimatedMinutesWatched), durMedia: n(v.averageViewDuration), pct: n(v.averageViewPercentage),
+      inscritos: n(v.subscribersGained), curtidas: n(v.likes), comentarios: n(v.comments), compart: n(v.shares),
+      nota: b.nota != null ? n(b.nota) : null,
+      curtPorMil: views ? n(v.likes)/views*1000 : 0,
+    };
+  });
+}
+function videoUrl(v){ const id = safeId(v.id); if (!id) return null; return v.short ? "https://www.youtube.com/shorts/" + id : "https://www.youtube.com/watch?v=" + id; }
+function pctGood(v){ return v.short ? (v.pct >= 60 ? "ok" : v.pct >= 40 ? "warn" : "bad") : (v.pct >= 40 ? "ok" : v.pct >= 25 ? "warn" : "bad"); }
+
+// ---------- render ----------
+function setUpdated(){
+  const ats = KEYS.map(k => S.data[k].at).filter(Boolean);
+  const loading = KEYS.some(k => S.data[k].status === "loading");
+  if (!ats.length){ $("updated").textContent = loading ? "Buscando dados do YouTube…" : "Sem dados carregados."; return; }
+  const t = new Date(Math.min(...ats));
+  $("updated").textContent = "Dados de " + t.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) + (loading ? " · atualizando…" : "");
+}
+function renderBanner(){
+  const b = $("banner");
+  if (S.fromSnap){
+    b.hidden = false; b.className = "banner";
+    b.textContent = "Mostrando a cópia salva dos dados do canal (" + new Date(S.fromSnap.at).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) + ", últimos " + S.fromSnap.dias + " dias). Esta conta não permite buscar ao vivo; a cópia é atualizada pelo Claude.";
+    return;
+  }
+  const errs = KEYS.map(k => S.data[k]).filter(d => d.status === "error");
+  if (!errs.length){ b.hidden = true; return; }
+  const codes = new Set(errs.map(e => e.err && e.err.code));
+  const msg = codes.size === 1 ? errCopy(errs[0].err) : "Algumas partes do painel não carregaram: " + errCopy(errs[0].err);
+  b.hidden = false; b.className = "banner" + (errs.some(e => DENIALS.has(e.err && e.err.code)) ? " bad" : "");
+  b.textContent = "";
+  const p = document.createElement("span"); p.textContent = msg; b.appendChild(p);
+  const btn = document.createElement("button"); btn.className = "btn"; btn.textContent = "Tentar de novo";
+  btn.onclick = () => loadAll(true); b.appendChild(btn);
+}
+
+function kpi(label, value, sub, chip){
+  const c = document.createElement("div"); c.className = "card kpi";
+  const l = document.createElement("span"); l.className = "eyebrow"; l.textContent = label;
+  const v = document.createElement("span"); v.className = "value"; v.textContent = value;
+  c.append(l, v);
+  if (sub || chip){
+    const s = document.createElement("span"); s.className = "sub";
+    if (chip){ const ch = document.createElement("span"); ch.className = "chip " + (chip.kind||""); ch.textContent = chip.text; s.appendChild(ch); s.append(" "); }
+    if (sub) s.append(sub);
+    c.appendChild(s);
+  }
+  return c;
+}
+function delta(cur, prev){
+  if (!prev && !cur) return {text:"sem mudança", kind:"neutral"};
+  if (!prev) return {text:"novo", kind:""};
+  const d = (cur-prev)/prev*100;
+  return {text:(d>=0?"+":"") + fmt1.format(d) + "%", kind: d >= 0 ? "" : "bad"};
+}
+
+function renderGeral(){
+  const canal = S.data.canal.rows && !Array.isArray(S.data.canal.rows) ? S.data.canal.rows : null;
+  if (canal) $("channelLine").textContent = "YouTube · " + (canal.canal || "canal");
+  const comp = S.data.comp.rows && !Array.isArray(S.data.comp.rows) ? S.data.comp.rows : null;
+  const diarias = asArr(S.data.diarias.rows);
+  const tot = diarias.reduce((a,d) => ({v:a.v+n(d.views), m:a.m+n(d.estimatedMinutesWatched), g:a.g+n(d.subscribersGained), l:a.l+n(d.subscribersLost), c:a.c+n(d.likes), s:a.s+n(d.shares)}), {v:0,m:0,g:0,l:0,c:0,s:0});
+  const k = $("kpis"); k.textContent = "";
+  const dash = "—";
+  k.appendChild(kpi("Inscritos", canal ? fmt.format(n(canal.inscritos)) : dash, canal ? "total do canal" : ""));
+  if (comp){
+    k.appendChild(kpi("Views no período", fmt.format(n(comp.atual && comp.atual.views)), "vs " + S.days + " dias antes", delta(n(comp.atual&&comp.atual.views), n(comp.anterior&&comp.anterior.views))));
+    k.appendChild(kpi("Minutos assistidos", fmt.format(n(comp.atual && comp.atual.minutos)), "vs período anterior", delta(n(comp.atual&&comp.atual.minutos), n(comp.anterior&&comp.anterior.minutos))));
+  } else {
+    k.appendChild(kpi("Views no período", diarias.length ? fmt.format(tot.v) : dash, "últimos " + S.days + " dias"));
+    k.appendChild(kpi("Minutos assistidos", diarias.length ? fmt.format(tot.m) : dash, ""));
+  }
+  if (S.mode === "detalhado"){
+    k.appendChild(kpi("Inscritos no período", diarias.length ? (tot.g - tot.l >= 0 ? "+" : "") + fmt.format(tot.g - tot.l) : dash, diarias.length ? fmt.format(tot.g) + " entraram · " + fmt.format(tot.l) + " saíram" : ""));
+    k.appendChild(kpi("Views totais", canal ? fmt.format(n(canal.views_totais)) : dash, canal ? fmt.format(n(canal.videos)) + " vídeos publicados" : ""));
+    k.appendChild(kpi("Curtidas e compartilh.", diarias.length ? fmt.format(tot.c) + " · " + fmt.format(tot.s) : dash, "no período"));
+  } else {
+    k.appendChild(kpi("Vídeos publicados", canal ? fmt.format(n(canal.videos)) : dash, canal ? fmt.format(n(canal.views_totais)) + " views desde o início" : ""));
+  }
+
+  // gráfico de views
+  const labels = diarias.map(d => d.day);
+  if (S.data.diarias.status === "loading" && !diarias.length) $("chartViews").innerHTML = '<div class="empty">Carregando…</div>';
+  else barChart($("chartViews"), labels, [{name:"views", values: diarias.map(d => n(d.views))}], {xfmt: shortDate, tipLabel: shortDate, label:"Views por dia"});
+  if (diarias.length){
+    let bi = 0; diarias.forEach((d,i) => { if (n(d.views) > n(diarias[bi].views)) bi = i; });
+    $("dailyNote").textContent = "Pico: " + fmt.format(n(diarias[bi].views)) + " em " + shortDate(diarias[bi].day);
+  } else $("dailyNote").textContent = "";
+  if (S.mode === "detalhado" && diarias.length){
+    barChart($("chartMin"), labels, [{name:"minutos", values: diarias.map(d => n(d.estimatedMinutesWatched)), color:"var(--chart2)"}], {xfmt: shortDate, tipLabel: shortDate, h:160, label:"Minutos por dia"});
+    barChart($("chartSubs"), labels, [{name:"ganhos", values: diarias.map(d => n(d.subscribersGained))},{name:"perdidos", values: diarias.map(d => n(d.subscribersLost)), color:"var(--bad)"}], {xfmt: shortDate, tipLabel: shortDate, h:160, mirror:true, label:"Inscritos"});
+  }
+
+  // top vídeos
+  const vids = videosMerged().filter(v => v.nota != null).sort((a,b) => b.nota - a.nota).slice(0, S.mode === "detalhado" ? 8 : 3);
+  const ol = $("topList"); ol.textContent = "";
+  if (!vids.length){ const li = document.createElement("li"); li.className = "empty"; li.textContent = S.data.melhores.status === "loading" ? "Carregando…" : "Nenhum vídeo com dados no período."; ol.appendChild(li); }
+  vids.forEach((v,i) => {
+    const li = document.createElement("li"); li.className = "vrow";
+    const r = document.createElement("span"); r.className = "rank"; r.textContent = i+1;
+    const t = document.createElement("div"); t.className = "vtitle";
+    const url = videoUrl(v);
+    const ttl = document.createElement(url ? "a" : "span"); ttl.textContent = v.titulo; if (url){ ttl.href = url; ttl.target = "_blank"; ttl.rel = "noopener"; }
+    const meta = document.createElement("div"); meta.className = "explain";
+    meta.textContent = (v.short ? "Short" : "Vídeo longo") + " · " + fmt.format(v.views) + " views · " + fmt1.format(v.pct) + "% assistido";
+    t.append(ttl, meta);
+    const c = document.createElement("span"); c.className = "chip " + (v.nota >= 60 ? "" : v.nota >= 40 ? "warn" : "bad"); c.textContent = v.nota;
+    li.append(r,t,c); ol.appendChild(li);
+  });
+
+  if (S.mode === "simples") renderPlain(diarias, tot);
+}
+
+function renderPlain(diarias, tot){
+  const ul = $("plainList"); ul.textContent = "";
+  const add = (txt, kind) => { const li = document.createElement("li"); li.className = "vrow"; const c = document.createElement("span"); c.className = "chip " + (kind||""); c.textContent = kind === "bad" ? "atenção" : kind === "warn" ? "dica" : "bom"; const p = document.createElement("span"); p.className = "vtitle"; p.textContent = txt; p.style.gridColumn = "2 / 4"; li.append(c,p); ul.appendChild(li); };
+  const vids = videosMerged();
+  if (!diarias.length && !vids.length){ const li = document.createElement("li"); li.className = "empty"; li.textContent = "Os resumos aparecem quando os dados carregarem."; ul.appendChild(li); return; }
+  if (diarias.length){
+    add("Nos últimos " + S.days + " dias o canal teve " + fmt.format(tot.v) + " views e as pessoas assistiram " + fmt.format(tot.m) + " minutos no total.", "");
+  }
+  const tipos = asArr(S.data.tipos.rows);
+  const sh = tipos.find(t => t.creatorContentType === "shorts"), lg = tipos.find(t => t.creatorContentType === "videoOnDemand");
+  if (sh && n(sh.views) > 0){
+    const share = n(sh.views) / Math.max(1, tipos.reduce((a,t) => a+n(t.views),0)) * 100;
+    add("Os Shorts trazem " + fmt1.format(share) + "% das views. São eles que fazem o canal ser descoberto.", "");
+  }
+  const best = vids.filter(v => v.nota != null).sort((a,b) => b.nota-a.nota)[0];
+  if (best) add("O vídeo que melhor funcionou foi “" + best.titulo + "”, com " + fmt.format(best.views) + " views e " + fmt1.format(best.pct) + "% assistido em média.", "");
+  const weak = vids.filter(v => v.short && v.views >= 20 && v.pct < 30);
+  if (weak.length) add(weak.length + (weak.length > 1 ? " Shorts perderam" : " Short perdeu") + " a maior parte do público no começo (menos de 30% assistido). O início desses vídeos precisa prender mais rápido.", "bad");
+  if (tot.g - tot.l <= 1 && tot.v >= 200) add("Muita gente assiste, mas quase ninguém se inscreve. Vale pedir a inscrição no fim do vídeo, com um motivo claro.", "warn");
+}
+
+// ---------- vídeos (tabela) ----------
+const COLS = [
+  ["titulo","Vídeo",false],["publicado","Publicado",false],["tipo","Tipo",false],["views","Views",true],["pct","% assistida",true],
+  ["durMedia","Tempo médio",true],["minutos","Minutos",true],["curtidas","Curtidas",true],["compart","Compart.",true],["inscritos","Inscritos",true],["nota","Nota",true]
+];
+let sortKey = store.get("bc.sort","views"), sortDir = -1;
+function renderVideos(){
+  const tbl = $("vtable"), hr = tbl.tHead.rows[0], tb = tbl.tBodies[0];
+  hr.textContent = "";
+  for (const [k,label] of COLS){
+    const th = document.createElement("th"); th.textContent = label + (k === sortKey ? (sortDir < 0 ? " ↓" : " ↑") : "");
+    if (k === sortKey) th.setAttribute("aria-sort", sortDir < 0 ? "descending" : "ascending");
+    th.onclick = () => { if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = -1; } store.set("bc.sort", k); renderVideos(); };
+    hr.appendChild(th);
+  }
+  const rows = videosMerged().map(v => ({...v, tipo: v.short ? "Short" : "Longo"}));
+  rows.sort((a,b) => { const x = a[sortKey], y = b[sortKey]; if (x == null) return 1; if (y == null) return -1; return (typeof x === "string" ? x.localeCompare(y) : x - y) * sortDir; });
+  tb.textContent = "";
+  if (!rows.length){ const tr = tb.insertRow(); const td = tr.insertCell(); td.colSpan = COLS.length; td.className = "empty"; td.textContent = S.data.porVideo.status === "loading" ? "Carregando…" : "Nenhum vídeo com views no período."; return; }
+  for (const v of rows){
+    const tr = tb.insertRow();
+    const t = tr.insertCell(); const url = videoUrl(v);
+    const a = document.createElement(url ? "a" : "span"); a.textContent = v.titulo; if (url){ a.href = url; a.target = "_blank"; a.rel = "noopener"; a.style.color = "inherit"; }
+    t.appendChild(a);
+    const cell = (txt, cls) => { const c = tr.insertCell(); c.textContent = txt; if (cls) c.className = cls; return c; };
+    cell(v.publicado ? v.publicado.split("-").reverse().join("/") : "—");
+    cell(v.tipo);
+    cell(fmt.format(v.views), "num");
+    const pc = cell("", "num"); const ch = document.createElement("span"); const g = pctGood(v); ch.className = "chip " + (g === "ok" ? "" : g); ch.textContent = fmt1.format(v.pct) + "%"; pc.appendChild(ch);
+    cell(v.durMedia + "s / " + v.dur + "s", "num");
+    cell(fmt.format(v.minutos), "num");
+    cell(fmt.format(v.curtidas), "num");
+    cell(fmt.format(v.compart), "num");
+    cell(fmt.format(v.inscritos), "num");
+    cell(v.nota == null ? "—" : String(v.nota), "num");
+  }
+}
+
+// ---------- audiência ----------
+function renderAudiencia(){
+  const f = asArr(S.data.fontes.rows).map(r => ({label: SOURCE_NAMES[r.insightTrafficSourceType] || r.insightTrafficSourceType, v: n(r.views), m: n(r.estimatedMinutesWatched)})).filter(x => x.v > 0).sort((a,b) => b.v-a.v);
+  const totF = f.reduce((a,x) => a+x.v, 0) || 1;
+  hbars($("sources"), f, it => fmt.format(it.v) + " · " + fmt1.format(it.v/totF*100) + "%");
+  const t = asArr(S.data.tipos.rows).map(r => ({label: TYPE_NAMES[r.creatorContentType] || r.creatorContentType, v: n(r.views), pct: n(r.averageViewPercentage), m: n(r.estimatedMinutesWatched), s: n(r.subscribersGained)})).filter(x => x.v > 0 || x.s > 0);
+  hbars($("types"), t, it => fmt.format(it.v) + " views · " + fmt1.format(it.pct) + "% assistido · " + fmt.format(it.m) + " min");
+  const d = asArr(S.data.dia.rows);
+  const order = ["segunda","terça","quarta","quinta","sexta","sábado","domingo"];
+  const ds = order.map(o => d.find(x => x.dia === o) || {dia:o, videos:0, mediana_views_7d:0});
+  barChart($("chartDays"), ds.map(x => x.dia), [{name:"mediana de views", values: ds.map(x => n(x.mediana_views_7d))}], {h:180, xfmt: s => s.slice(0,3), tipLabel: (s) => { const x = ds.find(y => y.dia === s); return s + " (" + (x ? x.videos : 0) + " vídeos)"; }, label:"Melhor dia"});
+}
+
+// ---------- retenção ----------
+let retCache = {}, retSel = null;
+function fillRetSelect(){
+  const sel = $("retVideo");
+  const vids = videosMerged().sort((a,b) => b.views - a.views);
+  const cur = retSel || (vids[0] && vids[0].id);
+  sel.textContent = "";
+  for (const v of vids){ const o = document.createElement("option"); o.value = v.id; o.textContent = v.titulo.slice(0,70) + " (" + fmt.format(v.views) + " views)"; sel.appendChild(o); }
+  if (cur) sel.value = cur;
+  if (cur && cur !== retSel){ retSel = cur; loadRet(cur); }
+  else if (cur) drawRet(cur);
+}
+async function getRetention(id){
+  if (retCache[id]) return retCache[id];
+  const j = await api("/api/dados/curva_retencao?video_id=" + encodeURIComponent(id));
+  retCache[id] = j.dados; return j.dados;
+}
+async function loadRet(id){
+  $("chartRet").innerHTML = '<div class="empty">Carregando curva…</div>'; $("retNote").textContent = "";
+  try { await getRetention(id); if (retSel === id) drawRet(id); }
+  catch(e){ if (retSel === id){ $("chartRet").innerHTML = ""; $("retNote").textContent = errCopy(e); } }
+}
+function drawRet(id){
+  const p = retCache[id]; if (!p) return;
+  const v = videosMerged().find(x => x.id === id);
+  const pts = asArr(p.pontos).map(q => ({x: n(q.elapsedVideoTimeRatio), a: n(q.audienceWatchRatio), rel: n(q.relativeRetentionPerformance)}));
+  const drop = p.maior_queda && p.maior_queda.no_ponto != null ? n(p.maior_queda.no_ponto) : null;
+  lineChart($("chartRet"), pts, {dur: v ? v.dur : 0, drop});
+  if (pts.length){
+    const at = (r) => { let b = pts[0]; for (const q of pts) if (Math.abs(q.x-r) < Math.abs(b.x-r)) b = q; return b.a; };
+    const sec = v && v.dur ? " (" + Math.round(drop*v.dur) + "s)" : "";
+    $("retNote").textContent = "Na metade do vídeo, " + Math.round(at(0.5)*100) + "% do público ainda estava assistindo; no fim, " + Math.round(at(1)*100) + "%." + (drop != null ? " A maior saída de gente foi em " + Math.round(drop*100) + "% do vídeo" + sec + "." : "");
+  } else $("retNote").textContent = "O YouTube ainda não tem dados de retenção para este vídeo.";
+}
+
+// ---------- recomendações por regra ----------
+function buildRecs(){
+  const recs = [];
+  const vids = videosMerged();
+  const ranked = vids.filter(v => v.nota != null).sort((a,b) => b.nota - a.nota);
+  if (ranked[0]) recs.push({k:"", tag:"repetir", t:"Faça mais vídeos no estilo de “" + ranked[0].titulo + "”", d:"É o vídeo com a nota mais alta do período (" + ranked[0].nota + "/100): " + fmt.format(ranked[0].views) + " views e " + fmt1.format(ranked[0].pct) + "% assistido. Mesmo tema, mesmo formato, um ângulo novo."});
+  if (ranked[1]) recs.push({k:"", tag:"repetir", t:"Segundo melhor: “" + ranked[1].titulo + "”", d:"Nota " + ranked[1].nota + ". Uma continuação ou uma versão “parte 2” costuma aproveitar o mesmo público."});
+  const shortsWeak = vids.filter(v => v.short && v.views >= 20 && v.pct < 30);
+  if (shortsWeak.length) recs.push({k:"bad", tag:"gancho", t:"Gancho fraco em " + shortsWeak.length + (shortsWeak.length>1?" Shorts":" Short"), d:"“" + shortsWeak.map(v => v.titulo).slice(0,3).join("”, “") + "” ficaram abaixo de 30% assistido. Comece com a resposta ou o número mais chocante logo no primeiro segundo, sem introdução."});
+  const shortsGood = vids.filter(v => v.short && v.views >= 15 && v.pct >= 55);
+  if (shortsGood.length) recs.push({k:"", tag:"duração", t:"Shorts curtos seguram mais", d:"Os Shorts acima de 55% assistido têm em média " + Math.round(shortsGood.reduce((a,v)=>a+v.dur,0)/shortsGood.length) + "s, contra " + (shortsWeak.length ? Math.round(shortsWeak.reduce((a,v)=>a+v.dur,0)/shortsWeak.length) + "s nos que perderam o público" : "os demais") + ". Corte o que não for essencial."});
+  const tipos = asArr(S.data.tipos.rows);
+  const sh = tipos.find(t => t.creatorContentType === "shorts"), lg = tipos.find(t => t.creatorContentType === "videoOnDemand");
+  if (sh && lg && n(sh.views) > 0){
+    recs.push({k:"warn", tag:"formato", t:"Shorts trazem " + fmt.format(n(sh.views)) + " views; vídeos longos, " + fmt.format(n(lg.views)), d:"Os longos rendem mais minutos por view (" + fmt1.format(n(lg.estimatedMinutesWatched)/Math.max(1,n(lg.views))) + " min contra " + fmt1.format(n(sh.estimatedMinutesWatched)/Math.max(1,n(sh.views))) + "). Use os Shorts para atrair e chame para o vídeo longo do mesmo tema na legenda ou no comentário fixado."});
+  }
+  const f = asArr(S.data.fontes.rows); const totF = f.reduce((a,x)=>a+n(x.views),0);
+  const search = f.find(x => x.insightTrafficSourceType === "YT_SEARCH");
+  if (totF && search) recs.push({k:"", tag:"busca", t:"A busca já traz " + fmt1.format(n(search.views)/totF*100) + "% das views", d:"Títulos com a pergunta exata que as pessoas digitam (“quanto…”, “como…”, “vale a pena…”) ajudam a aparecer na busca, que traz views por mais tempo que o feed."});
+  const shortsSrc = f.find(x => x.insightTrafficSourceType === "SHORTS");
+  if (totF && shortsSrc && n(shortsSrc.views)/totF > 0.6) recs.push({k:"warn", tag:"dependência", t:"Mais da metade das views vem do feed de Shorts", d:"O feed muda rápido. Playlists por tema (MEI, Imposto de Renda, Reforma Tributária…) fazem quem chegou por um Short assistir outros vídeos."});
+  const sloppy = vids.filter(v => /^[a-zà-ú]/.test(v.titulo) || /\breels\b/i.test(v.titulo));
+  if (sloppy.length) recs.push({k:"warn", tag:"títulos", t:sloppy.length + " título" + (sloppy.length>1?"s parecem":" parece") + " rascunho", d:"Ex.: “" + sloppy.slice(0,2).map(v=>v.titulo).join("”, “") + "”. Começar com maiúscula e tirar palavras como “reels” deixa o título com cara de profissional e ajuda o clique."});
+  const dupes = {}; vids.forEach(v => { const k = v.titulo.toLowerCase().replace(/#\S+/g,"").replace(/[^a-z0-9à-ú ]/g,"").replace(/\s+/g," ").trim().slice(0,30); (dupes[k] = dupes[k] || []).push(v); });
+  const dup = Object.values(dupes).find(a => a.length > 1);
+  if (dup) recs.push({k:"warn", tag:"repetido", t:"O mesmo vídeo foi publicado " + dup.length + " vezes", d:"“" + dup[0].titulo + "” aparece repetido. As views se dividem entre as cópias; o melhor é manter uma e testar outro gancho numa versão nova."});
+  const d = asArr(S.data.dia.rows).filter(x => n(x.videos) >= 2).sort((a,b) => n(b.mediana_views_7d) - n(a.mediana_views_7d));
+  if (d[0]) recs.push({k:"", tag:"agenda", t:"Melhor dia até agora: " + d[0].dia, d:"Mediana de " + fmt.format(n(d[0].mediana_views_7d)) + " views na primeira semana (" + d[0].videos + " vídeos). Ainda são poucos vídeos, então vale testar mais antes de fixar o dia."});
+  const diar = asArr(S.data.diarias.rows); const subs = diar.reduce((a,x)=>a+n(x.subscribersGained),0), views = diar.reduce((a,x)=>a+n(x.views),0);
+  if (views >= 200 && subs/views*1000 < 2) recs.push({k:"bad", tag:"inscrição", t:"Quase nenhuma view vira inscrito", d:fmt.format(subs) + " inscrito(s) em " + fmt.format(views) + " views. Peça a inscrição dizendo o que a pessoa ganha (“toda semana um imposto explicado em 1 minuto”)."});
+  return recs;
+}
+function renderRecs(){
+  const el = $("recs"); el.textContent = "";
+  const recs = buildRecs();
+  if (!recs.length){ el.innerHTML = '<div class="empty">As recomendações aparecem quando os dados carregarem.</div>'; return; }
+  for (const r of recs){
+    const d = document.createElement("div"); d.className = "rec";
+    const c = document.createElement("span"); c.className = "chip tag " + r.k; c.textContent = r.tag;
+    const h = document.createElement("h3"); h.textContent = r.t;
+    const p = document.createElement("p"); p.textContent = r.d;
+    d.append(c,h,p); el.appendChild(d);
+  }
+}
+
+
+// ---------- utilidades reaproveitadas ----------
+function renderMd(el, text){
+  const lines = String(text).split("\n"); el.textContent = "";
+  let list = null;
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/`([^`]+)`/g,"<code>$1</code>");
+  for (const raw of lines){
+    const line = raw.trimEnd();
+    let m;
+    if ((m = line.match(/^\s*[-*•]\s+(.*)/)) || (m = line.match(/^\s*\d+[.)]\s+(.*)/))){
+      const ordered = /^\s*\d/.test(line);
+      if (!list || list.tagName !== (ordered ? "OL" : "UL")){ list = document.createElement(ordered ? "ol" : "ul"); el.appendChild(list); }
+      const li = document.createElement("li"); li.innerHTML = inline(m[1]); list.appendChild(li); continue;
+    }
+    list = null;
+    if (!line.trim()) continue;
+    if ((m = line.match(/^(#{1,4})\s+(.*)/))){ const h = document.createElement("h3"); h.innerHTML = inline(m[2]); el.appendChild(h); continue; }
+    const p = document.createElement("p"); p.innerHTML = inline(line); el.appendChild(p);
+  }
+}
+
+function waitEvent(el, name, ms){ return new Promise((res, rej) => { const t = setTimeout(() => rej(new Error("timeout")), ms || 8000); el.addEventListener(name, () => { clearTimeout(t); res(); }, {once:true}); el.addEventListener("error", () => { clearTimeout(t); rej(new Error("erro")); }, {once:true}); }); }
+
+async function extractFrames(file, max){
+  const url = URL.createObjectURL(file);
+  const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+  try{
+    await waitEvent(v, "loadedmetadata", 15000);
+    const D = v.duration || 0; evDur = Math.round(D);
+    const base = [0.3, 1.2, 2.5, 4];
+    const rest = [0.25, 0.5, 0.75, 0.95].map(r => r*D);
+    const times = [...base.filter(t => t < D), ...rest].filter((t,i,a) => a.findIndex(x => Math.abs(x-t) < 0.8) === i).slice(0, max);
+    const out = [];
+    const cv = document.createElement("canvas");
+    for (const t of times){
+      v.currentTime = Math.min(t, Math.max(0, D - 0.05));
+      await waitEvent(v, "seeked", 8000);
+      const scale = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+      cv.width = Math.round(v.videoWidth*scale); cv.height = Math.round(v.videoHeight*scale);
+      cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
+      const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.82));
+      if (blob) out.push({t: Math.round(t*10)/10, blob});
+    }
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function renderEvalResult(box, d, full){
+  box.textContent = "";
+  const sc = el("div","score");
+  sc.append(el("span","big", String(d.nota)), el("span","muted","de 100"));
+  const ch = el("span","chip " + (d.nota >= 70 ? "" : d.nota >= 45 ? "warn" : "bad"), d.nota >= 70 ? "pronto para postar" : d.nota >= 45 ? "dá para melhorar" : "rever antes");
+  sc.appendChild(ch); box.appendChild(sc);
+  box.appendChild(el("p", "explain", "Palpite: " + fmt.format(d.previsao_views_7d) + " views nos 7 primeiros dias · " + d.previsao_pct_assistida + "% assistido em média" + (d.parecido_com ? " · parecido com “" + d.parecido_com + "”" : "")));
+  if (d.resumo) box.appendChild(el("p", null, d.resumo));
+  if (!full) return;
+  const pf = asArr(d.pontos_fortes), mu = asArr(d.mudar), tt = asArr(d.titulos);
+  if (pf.length){ box.appendChild(el("h3", null, "O que está bom")); const ul = el("ul"); pf.forEach(p => ul.appendChild(el("li", null, String(p)))); box.appendChild(ul); }
+  if (mu.length){ box.appendChild(el("h3", null, "O que mudar")); const ul = el("ul","list"); mu.forEach(m => { const li = el("li","rec"); li.style.gridTemplateColumns = "1fr"; li.append(el("strong", null, m.o_que)); if (m.por_que) li.append(el("p", null, m.por_que)); if (m.como) li.append(el("p", null, "Como: " + m.como)); ul.appendChild(li); }); box.appendChild(ul); }
+  if (d.gancho_sugerido){ box.appendChild(el("h3", null, "Gancho sugerido")); box.appendChild(el("p", null, "“" + d.gancho_sugerido + "”")); }
+  if (tt.length){ box.appendChild(el("h3", null, "Títulos alternativos")); const ul = el("ul"); tt.forEach(t => ul.appendChild(el("li", null, String(t)))); box.appendChild(ul); }
+  box.classList.add("md");
+}
+
+function titleSim(a, b){
+  const w = (s) => new Set(String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/#\S+/g,"").split(/[^a-z0-9]+/).filter(x => x.length > 2));
+  const A = w(a), B = w(b); if (!A.size || !B.size) return 0;
+  let c = 0; A.forEach(x => { if (B.has(x)) c++; }); return c / Math.min(A.size, B.size);
+}
+
+async function compressImage(file){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const cv = document.createElement("canvas");
+    for (const [side, q] of [[1920,.85],[1600,.82],[1280,.78],[1024,.72]]){
+      const s = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+      cv.width = Math.round(img.naturalWidth*s); cv.height = Math.round(img.naturalHeight*s);
+      const ctx = cv.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0,0,cv.width,cv.height); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      const data = cv.toDataURL("image/jpeg", q);
+      if (data.length <= 3000000) return data;
+    }
+    throw new Error("grande");
+  } finally { URL.revokeObjectURL(url); }
+}
+
+
+// ---------- Claude (pelo plano de cada um, sem custo extra) ----------
+function snapshot(){
+  const canal = S.data.canal.rows && !Array.isArray(S.data.canal.rows) ? S.data.canal.rows : null;
+  const vids = videosMerged().map(v => ({id:v.id, titulo:v.titulo, publicado:v.publicado, tipo:v.short?"short":"longo", duracao_s:v.dur, views:v.views, pct_assistida:Math.round(v.pct*10)/10, tempo_medio_s:v.durMedia, curtidas:v.curtidas, compart:v.compart, inscritos:v.inscritos, nota:v.nota}));
+  return JSON.stringify({
+    canal, periodo_dias:S.days,
+    comparacao: S.data.comp.rows || null,
+    videos: vids,
+    publicados_recentes: asArr(S.data.videos.rows).map(v => ({id:v.id, titulo:v.titulo, publicado:v.publicado, tipo:v.short?"short":"longo", duracao_s:v.duracao_s, views:v.views})),
+    fontes_de_trafego: asArr(S.data.fontes.rows),
+    shorts_vs_longos: asArr(S.data.tipos.rows),
+    melhor_dia: asArr(S.data.dia.rows),
+    por_dia: asArr(S.data.diarias.rows).map(d => ({dia:d.day, views:d.views, minutos:d.estimatedMinutesWatched, ganhos:d.subscribersGained, perdidos:d.subscribersLost})),
+  });
+}
+function estilo(level){
+  return level === "simples"
+    ? "Responda de forma SIMPLES, para quem não é técnico: no máximo 8 linhas ou 5 tópicos curtos, sem jargão (se usar um termo como retenção ou gancho, explique em poucas palavras) e termine com UMA ação concreta para esta semana."
+    : "Faça uma ANÁLISE COMPLETA: títulos curtos, tópicos, números do canal justificando cada ponto, padrões entre vídeos (tema, duração, título, tipo) e um plano priorizado no fim.";
+}
+function promptConector(q, level){
+  return "Use o conector Youtube MCP para olhar o canal (últimos " + S.days + " dias, e a curva de retenção dos vídeos que precisar). Canal brasileiro de finanças e contabilidade; responda em português.\n\n" + q + "\n\n" + estilo(level) + " Quando sugerir vídeos novos, dê o título pronto e a primeira frase (o gancho).";
+}
+function promptComDados(q, level){
+  return "Você é consultor de crescimento de canais do YouTube. Canal brasileiro de finanças e contabilidade; responda em português.\n" + estilo(level) +
+    "\nUse só os números abaixo; não invente métricas. Impressões e CTR de miniatura não estão disponíveis. 'pct_assistida' é a % média do vídeo assistida; 'nota' vai de 0 a 100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views).\n\nDADOS DO CANAL (JSON, últimos " + S.days + " dias):\n" + snapshot() + "\n\nPERGUNTA: " + q;
+}
+async function copiar(texto, ok){
+  try{ await navigator.clipboard.writeText(texto); toast(ok || "Copiado. Cole numa conversa do Claude."); return true; }
+  catch(e){
+    const ta = document.createElement("textarea"); ta.value = texto; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select();
+    let done = false; try{ done = document.execCommand("copy"); }catch(_){}
+    ta.remove(); toast(done ? (ok || "Copiado.") : "Não deu para copiar. Selecione o texto e copie à mão."); return done;
+  }
+}
+function abrirClaude(q, level){
+  const p = promptConector(q, level);
+  const url = "https://claude.ai/new?q=" + encodeURIComponent(p);
+  if (url.length > 7000){ copiar(p, "Pergunta copiada: cole na conversa que abriu."); window.open("https://claude.ai/new", "_blank", "noopener"); return; }
+  window.open(url, "_blank", "noopener");
+}
+function ctaButtons(getQ, level){
+  const wrap = el("div","acts");
+  const a = el("button","btn primary sm","Abrir no Claude"); a.type = "button"; a.onclick = () => { const q = getQ(); if (q) abrirClaude(q, level()); };
+  const b = el("button","btn sm","Copiar com os dados"); b.type = "button"; b.onclick = () => { const q = getQ(); if (q) copiar(promptComDados(q, level())); };
+  wrap.append(a, b); return wrap;
+}
+const SUGGEST = [
+  "Analise meus vídeos e me recomende conteúdos próximos aos melhores",
+  "Como consigo maior retenção nos meus Shorts?",
+  "O que devo mudar no gancho (primeiros 3 segundos) dos vídeos que foram mal?",
+  "Me dê 5 títulos para o próximo Short",
+  "Explique meus números como se eu nunca tivesse visto o YouTube Studio",
+  "Por que tenho views mas quase não ganho inscritos?",
+];
+const PLANO = "Monte um plano de conteúdo para as próximas 2 semanas: (1) os 3 padrões que explicam os melhores vídeos; (2) 5 ideias de vídeos novos próximos aos melhores, cada uma com título pronto, gancho dos primeiros 3 segundos e formato (Short ou longo); (3) o que mudar nos vídeos que perderam o público no começo; (4) melhor dia e frequência sugerida.";
+function buildCtas(){
+  const lvl = () => S.ans;
+  const box = $("suggest"); box.textContent = "";
+  for (const s of SUGGEST){ const r = el("div","qrow"); r.append(el("span", null, s), ctaButtons(() => s, lvl)); box.appendChild(r); }
+  $("askCta").append(ctaButtons(() => { const q = $("ask").value.trim(); if (!q) toast("Escreva a pergunta primeiro."); return q; }, lvl));
+  $("planCta").append(ctaButtons(() => PLANO, () => S.mode === "detalhado" ? "detalhado" : "simples"));
+}
+
+// ---------- ANTES DE POSTAR (teste) ----------
+let evals = [], evShort = true, frames = [], evDur = 0, delArm = null;
+function setFormat(isShort){ evShort = isShort; $("evShort").setAttribute("aria-pressed", String(isShort)); $("evLong").setAttribute("aria-pressed", String(!isShort)); }
+$("evShort").onclick = () => setFormat(true);
+$("evLong").onclick = () => setFormat(false);
+const addDays = (s, d) => { const t = new Date(String(s) + "T12:00:00"); t.setDate(t.getDate() + d); return dateStr(t); };
+
+$("evFile").onchange = async (e) => {
+  const f = e.target.files && e.target.files[0];
+  frames = []; evDur = 0; $("evThumbs").textContent = ""; $("evSheet").hidden = true;
+  if (!f) return;
+  $("evFileNote").textContent = "Tirando imagens do vídeo…";
+  try{
+    frames = await extractFrames(f, 8);
+    for (const fr of frames){ const img = document.createElement("img"); img.alt = "Quadro em " + fr.t + "s"; img.src = URL.createObjectURL(fr.blob); img.title = fr.t + "s"; $("evThumbs").appendChild(img); }
+    if (evDur) setFormat(evDur <= 180);
+    $("evSheet").hidden = !frames.length;
+    $("evFileNote").textContent = frames.length + " imagens tiradas · vídeo de " + evDur + "s. O Claude não ouve o áudio: cole a fala abaixo.";
+  }catch(err){
+    frames = [];
+    $("evFileNote").textContent = "O navegador não conseguiu abrir esse arquivo (alguns formatos de celular, como HEVC, não abrem). Dá para avaliar só com título e roteiro; se puder, exporte em MP4 H.264.";
+  }
+};
+async function contactSheet(){
+  const imgs = await Promise.all(frames.map(fr => new Promise(res => { const i = new Image(); i.onload = () => res(i); i.src = URL.createObjectURL(fr.blob); })));
+  const cols = Math.min(4, imgs.length), rows = Math.ceil(imgs.length / cols);
+  const w = 360, h = Math.round(w * imgs[0].naturalHeight / imgs[0].naturalWidth), pad = 8, lab = 26;
+  const cv = document.createElement("canvas"); cv.width = cols*(w+pad)+pad; cv.height = rows*(h+lab+pad)+pad;
+  const c = cv.getContext("2d"); c.fillStyle = "#111"; c.fillRect(0,0,cv.width,cv.height);
+  c.font = "bold 18px sans-serif"; c.fillStyle = "#fff";
+  imgs.forEach((im, i) => { const x = pad + (i%cols)*(w+pad), y = pad + Math.floor(i/cols)*(h+lab+pad); c.fillText(frames[i].t + "s", x+4, y+19); c.drawImage(im, x, y+lab, w, h); });
+  return new Promise(res => cv.toBlob(res, "image/jpeg", 0.85));
+}
+$("evSheet").onclick = async () => {
+  const b = await contactSheet(); if (!b) return;
+  const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "quadros-" + (($("evTitle").value || "video").replace(/[^\wÀ-ú-]+/g,"-").slice(0,40)) + ".jpg";
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+function calibration(){
+  const done = evals.filter(e => e.real7 && n(e.previsao_views_7d) > 0);
+  if (!done.length) return {text:"Ainda não há vídeos medidos. Esta é uma das primeiras avaliações: seja conservador nas previsões.", list:[]};
+  const list = done.slice(0, 15).map(e => ({titulo:e.titulo, tipo:e.tipo, nota:e.nota, previsto_views_7d:e.previsao_views_7d, real_views_7d:e.real7.views, previsto_pct:e.previsao_pct_assistida, real_pct:e.real7.pct, real_views_28d: e.real28 ? e.real28.views : null}));
+  const ratios = done.map(e => n(e.real7.views) / Math.max(1, n(e.previsao_views_7d)));
+  const med = ratios.sort((a,b)=>a-b)[Math.floor(ratios.length/2)];
+  return {text: "Nas " + done.length + " avaliações já medidas, as views reais ficaram, na mediana, em " + fmt1.format(med*100) + "% do previsto. Ajuste suas previsões levando isso em conta.", list, med};
+}
+function evalPrompt(){
+  const title = $("evTitle").value.trim(), script = $("evScript").value.trim(), cal = calibration();
+  return "Você avalia vídeos ANTES de serem publicados num canal brasileiro de YouTube sobre finanças e contabilidade. Seja direto e específico, em português do Brasil.\n\n" +
+    "VÍDEO A AVALIAR\nFormato: " + (evShort ? "Short" : "vídeo longo") + (evDur ? " · duração " + evDur + "s" : "") + "\nTítulo planejado: " + (title || "(sem título)") + "\nRoteiro/fala:\n" + (script || "(não informado)") + "\n" +
+    (frames.length ? "Imagem anexada: quadros do vídeo nos segundos " + frames.map(f => f.t).join(", ") + " (os primeiros mostram o gancho).\n" : "Sem imagens do vídeo.\n") +
+    "\nHISTÓRICO DO CANAL (últimos " + S.days + " dias):\n" + snapshot() +
+    "\n\nAPRENDIZADO COM AVALIAÇÕES ANTERIORES:\n" + cal.text + (cal.list.length ? "\n" + JSON.stringify(cal.list) : "") +
+    "\n\nCompare com os vídeos do histórico (tema, duração, título, % assistida) para prever. Explique o que quiser primeiro e TERMINE com um bloco de código JSON exatamente neste formato:\n" +
+    '```json\n{"nota": 0-100, "previsao_views_7d": número, "previsao_pct_assistida": número 0-100, "resumo": "2 frases", "pontos_fortes": ["..."], "mudar": [{"o_que": "...", "por_que": "...", "como": "..."}], "gancho_sugerido": "primeira frase reescrita", "titulos": ["3 opções"], "parecido_com": "título do vídeo do histórico mais parecido"}\n```';
+}
+$("evCopy").onclick = () => {
+  if (!$("evTitle").value.trim() && !$("evScript").value.trim() && !frames.length){ $("evStatus").textContent = "Coloque pelo menos o título, o roteiro ou o arquivo do vídeo."; return; }
+  copiar(evalPrompt(), "Pedido copiado. Cole no Claude" + (frames.length ? " e anexe a imagem dos quadros." : "."));
+};
+function lerJsonDaResposta(t){
+  const fences = [...String(t).matchAll(/```(?:json)?\s*([\s\S]*?)```/g)].map(m => m[1]);
+  const cands = fences.reverse().concat([String(t).slice(String(t).indexOf("{"), String(t).lastIndexOf("}") + 1)]);
+  for (const c of cands){ try{ const j = JSON.parse(c); if (j && typeof j === "object" && "nota" in j) return j; }catch(e){} }
+  return null;
+}
+$("evSave").onclick = async () => {
+  const r = lerJsonDaResposta($("evAnswer").value);
+  if (!r){ $("evStatus").textContent = "Não achei a avaliação na resposta. Cole a resposta inteira do Claude, incluindo o bloco que começa com { e tem \"nota\"."; return; }
+  $("evSave").disabled = true; $("evStatus").textContent = "Salvando…";
+  try{
+    const item = await api("/api/avaliacoes", {method:"POST", json:{titulo:$("evTitle").value.trim(), tipo: evShort ? "short" : "longo", duracao_s: evDur || null, roteiro:$("evScript").value.trim(), resultado:r}});
+    renderEvalResult($("evOut"), item, true);
+    $("evStatus").textContent = "Avaliação salva. Depois de postar, vincule ao vídeo em “Previsto x real”.";
+    $("evAnswer").value = "";
+    await loadEvals();
+  }catch(e){ $("evStatus").textContent = errCopy(e); }
+  finally{ $("evSave").disabled = false; }
+};
+async function loadEvals(){
+  try{ const j = await api("/api/avaliacoes"); evals = j.itens || []; }catch(e){}
+  if (S.tab === "antes") renderHistory();
+}
+function renderHistory(){
+  const box = $("evHistory");
+  const cal = calibration();
+  $("calibNote").textContent = cal.list.length ? "Mediana: real = " + fmt1.format(cal.med*100) + "% do previsto" : "";
+  if (!evals.length){ box.innerHTML = '<div class="empty">Nenhuma avaliação salva ainda.</div>'; return; }
+  box.textContent = "";
+  const published = asArr(S.data.videos.rows);
+  const linked = new Set(evals.map(e => e.video_id).filter(Boolean));
+  for (const d of evals){
+    const it = el("div","evitem");
+    const head = el("div","row");
+    const left = el("div"); left.style.minWidth = "0";
+    left.append(el("strong","vtitle", d.titulo), el("div","explain", (d.tipo === "short" ? "Short" : "Vídeo longo") + " · avaliado em " + new Date(d.criado_em).toLocaleDateString("pt-BR") + (d.autor ? " por " + d.autor : "")));
+    head.append(left, el("span","chip " + (d.nota >= 70 ? "" : d.nota >= 45 ? "warn" : "bad"), "nota " + d.nota));
+    it.appendChild(head);
+    const cmp = el("div","cmp");
+    const cell = (label, val, sub) => { const c = el("div"); c.append(el("span","muted",label), el("b",null,val)); if (sub) c.append(el("span","explain",sub)); return c; };
+    cmp.append(cell("Previsto 7 dias", fmt.format(n(d.previsao_views_7d)) + " views", d.previsao_pct_assistida + "% assistido"));
+    if (d.real7){
+      const r = n(d.real7.views) / Math.max(1, n(d.previsao_views_7d));
+      cmp.append(cell("Real 7 dias", fmt.format(n(d.real7.views)) + " views", fmt1.format(n(d.real7.pct)) + "% assistido · " + (r >= 1 ? "+" : "") + fmt1.format((r-1)*100) + "% vs previsto"));
+    } else if (d.video_id){
+      cmp.append(cell("Real 7 dias", "aguardando", "medição a partir de " + new Date(addDays(d.publicado, 9) + "T12:00:00").toLocaleDateString("pt-BR")));
+    }
+    if (d.real28) cmp.append(cell("Real 28 dias", fmt.format(n(d.real28.views)) + " views", fmt1.format(n(d.real28.pct)) + "% assistido"));
+    it.appendChild(cmp);
+    if (!d.video_id){
+      const row = el("div","row");
+      const sel = document.createElement("select"); sel.setAttribute("aria-label","Vídeo publicado");
+      const o0 = el("option", null, "Vincular ao vídeo publicado…"); o0.value = ""; sel.appendChild(o0);
+      const cands = published.filter(v => !linked.has(v.id)).map(v => ({v, s:titleSim(d.titulo, v.titulo)})).sort((a,b) => b.s - a.s);
+      cands.forEach(({v,s}, i) => { const o = el("option", null, (i === 0 && s >= 0.5 ? "★ " : "") + v.titulo.slice(0,70) + " (" + v.publicado + ")"); o.value = v.id; sel.appendChild(o); });
+      if (cands[0] && cands[0].s >= 0.5) sel.value = cands[0].v.id;
+      const b = el("button","btn","Vincular"); b.type = "button";
+      b.onclick = async () => { if (!sel.value) return; b.disabled = true; try{ await api("/api/avaliacoes/" + d.id, {method:"PATCH", json:{video_id: sel.value}}); await loadEvals(); }catch(e){ b.disabled = false; toast(errCopy(e)); } };
+      row.append(sel, b); it.appendChild(row);
+    }
+    const det = document.createElement("details");
+    det.appendChild(el("summary", null, "Ver avaliação completa"));
+    const inner = el("div","md"); renderEvalResult(inner, d, true); det.appendChild(inner);
+    const del = el("button","btn", delArm === d.id ? "Confirmar exclusão" : "Excluir avaliação"); del.type = "button";
+    del.onclick = async () => { if (delArm !== d.id){ delArm = d.id; renderHistory(); return; } delArm = null; try{ await api("/api/avaliacoes/" + d.id, {method:"DELETE"}); await loadEvals(); }catch(e){ toast(errCopy(e)); } };
+    det.appendChild(del);
+    it.appendChild(det);
+    box.appendChild(it);
+  }
+}
+
+// ---------- RECADOS ----------
+let rcMsgs = [], rcMe = null, rcImg = null, rcUnread = false, rcSeen = null, rcDelArm = null, rcKey = "";
+async function pickImage(file){
+  if (!file || !/^image\//.test(file.type)) { $("rcStatus").textContent = "Só dá para anexar imagens."; return; }
+  $("rcStatus").textContent = "Preparando imagem…";
+  try{
+    rcImg = await compressImage(file);
+    const p = $("rcPreview"); p.textContent = "";
+    const im = document.createElement("img"); im.src = rcImg; im.alt = "Imagem a enviar";
+    const x = el("button","btn","Remover"); x.type = "button"; x.onclick = () => { rcImg = null; p.textContent = ""; };
+    p.append(im, x);
+    $("rcStatus").textContent = "";
+  }catch(e){ rcImg = null; $("rcStatus").textContent = "Não deu para usar essa imagem."; }
+}
+$("rcFile").onchange = (e) => { pickImage(e.target.files && e.target.files[0]); e.target.value = ""; };
+$("rcText").addEventListener("paste", (e) => { const it = [...(e.clipboardData && e.clipboardData.items || [])].find(i => i.type.startsWith("image/")); if (it){ e.preventDefault(); pickImage(it.getAsFile()); } });
+$("tab-recados").addEventListener("dragover", (e) => { e.preventDefault(); });
+$("tab-recados").addEventListener("drop", (e) => { e.preventDefault(); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) pickImage(f); });
+$("rcText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); $("rcForm").requestSubmit(); } });
+$("rcForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const texto = $("rcText").value.trim();
+  if (!texto && !rcImg) return;
+  $("rcSend").disabled = true; $("rcStatus").textContent = "Enviando…";
+  try{
+    await api("/api/recados", {method:"POST", json:{texto, imagem: rcImg || null}});
+    $("rcText").value = ""; rcImg = null; $("rcPreview").textContent = ""; $("rcStatus").textContent = "";
+    await loadRecados();
+  }catch(err){ $("rcStatus").textContent = errCopy(err); }
+  finally{ $("rcSend").disabled = false; }
+});
+$("lbClose").onclick = () => { $("lightbox").hidden = true; };
+$("lightbox").onclick = (e) => { if (e.target.id === "lightbox") $("lightbox").hidden = true; };
+async function loadRecados(){
+  try{
+    const j = await api("/api/recados");
+    rcMsgs = j.itens || []; rcMe = j.eu;
+    const last = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : "";
+    if (rcSeen === null) rcSeen = last;
+    if (last !== rcSeen && S.tab !== "recados" && rcMsgs[rcMsgs.length-1].autor !== rcMe){ rcUnread = true; renderTabs(); }
+    if (S.tab === "recados"){ rcSeen = last; renderRecados(); }
+  }catch(e){}
+}
+function renderRecados(force){
+  const key = rcMsgs.map(m => m.id).join(",") + "|" + rcDelArm;
+  if (key === rcKey && !force) return; rcKey = key;
+  const box = $("rcList");
+  if (!rcMsgs.length){ box.innerHTML = '<div class="empty">Nenhum recado ainda. Mande o primeiro.</div>'; return; }
+  box.textContent = "";
+  for (const m of rcMsgs){
+    const mine = m.autor === rcMe;
+    const w = el("div","rc" + (mine ? " me" : ""));
+    const when = m.criado_em ? new Date(m.criado_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "";
+    w.appendChild(el("span","who", (mine ? "Você" : (m.autor || "Alguém")) + " · " + when));
+    if (typeof m.imagem === "string" && /^\/api\/recados\/img\/[a-f0-9]{16}\.(jpg|png|webp)$/.test(m.imagem)){
+      const im = document.createElement("img"); im.src = m.imagem; im.alt = "Imagem do recado"; im.loading = "lazy";
+      im.onclick = () => { $("lbImg").src = m.imagem; $("lightbox").hidden = false; };
+      w.appendChild(im);
+    }
+    if (m.texto) w.appendChild(el("div","bubble", String(m.texto)));
+    if (mine){
+      const d = el("button","del", rcDelArm === m.id ? "Confirmar exclusão" : "Apagar"); d.type = "button";
+      d.onclick = async () => { if (rcDelArm !== m.id){ rcDelArm = m.id; renderRecados(); return; } rcDelArm = null; try{ await api("/api/recados/" + m.id, {method:"DELETE"}); await loadRecados(); }catch(e){ d.textContent = "Não apagou"; } };
+      w.appendChild(d);
+    }
+    box.appendChild(w);
+  }
+  box.lastElementChild && box.lastElementChild.scrollIntoView({block:"nearest"});
+}
+
+// ---------- AGENDAR UPLOAD ----------
+let agItems = [], agConf = null;
+const AG_STATUS = {recebendo:["recebendo","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"]};
+async function loadAgenda(){
+  try{ const j = await api("/api/agendamentos"); agItems = j.itens || []; agConf = !!j.configurado; }catch(e){ agConf = false; }
+  if (S.tab === "agendar") renderAgenda();
+  if (agItems.some(x => x.status === "recebendo" || x.status === "enviando")) setTimeout(loadAgenda, 5000);
+}
+function renderAgenda(){
+  $("agSetup").hidden = agConf !== false; $("agForm").hidden = !agConf;
+  const box = $("agList");
+  if (!agItems.length){ box.innerHTML = '<div class="empty">Nenhum envio ainda.</div>'; return; }
+  box.textContent = "";
+  for (const x of agItems){
+    const it = el("div","evitem");
+    const [lbl, kind] = AG_STATUS[x.status] || [x.status, "neutral"];
+    const head = el("div","row"); head.append(el("strong","vtitle", x.titulo), el("span","chip " + kind, lbl)); it.appendChild(head);
+    const quando = x.publicar_em ? "publica em " + new Date(x.publicar_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}) : "sem data";
+    it.appendChild(el("span","explain", quando + " · " + (x.arquivo || "vídeo") + " · enviado por " + (x.autor || "?")));
+    if (x.erro) it.appendChild(el("span","explain", x.erro));
+    if (x.video_id && safeId(x.video_id)){ const a = el("a", null, "Abrir no YouTube Studio"); a.href = "https://studio.youtube.com/video/" + x.video_id + "/edit"; a.target = "_blank"; a.rel = "noopener"; it.appendChild(a); }
+    box.appendChild(it);
+  }
+}
+$("agFormEl").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = $("agFile").files && $("agFile").files[0];
+  const when = $("agWhen").value;
+  if (!f || !when) return;
+  const quando = new Date(when);
+  if (!(quando > new Date(Date.now() + 15*60000))){ $("agStatus").textContent = "Escolha um horário pelo menos 15 minutos à frente."; return; }
+  const qs = new URLSearchParams({titulo:$("agTitle").value.trim(), descricao:$("agDesc").value, tags:$("agTags").value, publicar_em: quando.toISOString(), arquivo: f.name.slice(0,120)});
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/agendamentos?" + qs);
+  xhr.setRequestHeader("X-Painel","1");
+  xhr.setRequestHeader("Content-Type", f.type && f.type.startsWith("video/") ? f.type : "video/mp4");
+  $("agProg").hidden = false; $("agGo").disabled = true; $("agStatus").textContent = "Enviando para o servidor…";
+  xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) $("agProg").firstElementChild.style.width = (ev.loaded/ev.total*100).toFixed(1) + "%"; };
+  xhr.onload = () => {
+    $("agGo").disabled = false; $("agProg").hidden = true;
+    let j = null; try{ j = JSON.parse(xhr.responseText); }catch(_){}
+    if (xhr.status === 200){ $("agStatus").textContent = "Recebido. O painel está mandando para o YouTube; acompanhe ao lado."; $("agFormEl").reset(); loadAgenda(); }
+    else { $("agStatus").textContent = (j && j.erro) || ("Erro " + xhr.status); if (xhr.status === 401) showLogin(); }
+  };
+  xhr.onerror = () => { $("agGo").disabled = false; $("agProg").hidden = true; $("agStatus").textContent = "O envio caiu. Tente de novo."; };
+  xhr.send(f);
+});
+
+// ---------- render principal ----------
+function render(){
+  renderTabs(); renderBanner(); setUpdated();
+  if (S.tab === "geral") renderGeral();
+  if (S.tab === "videos") renderVideos();
+  if (S.tab === "audiencia") renderAudiencia();
+  if (S.tab === "retencao") fillRetSelect();
+  if (S.tab === "recs") renderRecs();
+  if (S.tab === "antes") renderHistory();
+  if (S.tab === "recados"){ rcUnread = false; rcSeen = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : rcSeen; renderRecados(); }
+  if (S.tab === "agendar") renderAgenda();
+}
+
+// ---------- eventos ----------
+$("modeSimple").onclick = () => { S.mode = "simples"; store.set("bc.mode","simples"); render(); };
+$("modeDetail").onclick = () => { S.mode = "detalhado"; store.set("bc.mode","detalhado"); render(); };
+$("period").value = String(S.days);
+$("period").onchange = (e) => { S.days = Number(e.target.value) || 28; store.set("bc.days", String(S.days)); retCache = {}; retSel = null; loadAll(false); };
+$("refresh").onclick = () => { retCache = {}; loadAll(true); loadEvals(); loadRecados(); loadAgenda(); };
+$("retVideo").onchange = (e) => { retSel = e.target.value; loadRet(retSel); };
+$("ansSimple").onclick = () => { S.ans = "simples"; $("ansSimple").setAttribute("aria-pressed","true"); $("ansDetail").setAttribute("aria-pressed","false"); };
+$("ansDetail").onclick = () => { S.ans = "detalhado"; $("ansSimple").setAttribute("aria-pressed","false"); $("ansDetail").setAttribute("aria-pressed","true"); };
+$("retAsk").onclick = () => { const v = videosMerged().find(x => x.id === retSel); if (!v) return; abrirClaude("Analise a retenção do vídeo “" + v.titulo + "” (id " + v.id + ") com a ferramenta curva_retencao. Onde o público sai, por que provavelmente, e o que mudar no gancho e no ritmo?", S.mode === "detalhado" ? "detalhado" : "simples"); };
+let rz = 0; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
+$("sair").onclick = async () => { try{ await api("/api/sair", {method:"POST", json:{}}); }catch(e){} location.reload(); };
+
+// ---------- entrada ----------
+let started = false;
+function showLogin(){ $("login").hidden = false; setTimeout(() => $(store.get("bc.nome","") ? "lgSenha" : "lgNome").focus(), 50); }
+$("lgNome").value = store.get("bc.nome","");
+$("loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("lgBtn").disabled = true; $("lgMsg").textContent = "";
+  try{
+    const j = await api("/api/login", {method:"POST", json:{nome:$("lgNome").value.trim(), senha:$("lgSenha").value}});
+    store.set("bc.nome", j.nome); $("lgSenha").value = ""; $("login").hidden = true; start(j);
+  }catch(err){ $("lgMsg").textContent = errCopy(err); }
+  finally{ $("lgBtn").disabled = false; }
+});
+function start(me){
+  $("who").textContent = me.nome;
+  if (started){ loadAll(false); return; }
+  started = true;
+  loadAll(false); loadEvals(); loadRecados(); loadAgenda();
+  setInterval(() => { if (!document.hidden) loadRecados(); }, 15000);
+}
+buildCtas();
+render();
+api("/api/eu").then(start, () => showLogin());
+
+})();

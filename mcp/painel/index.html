@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Balancete do Canal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: livro-razão do canal — cabeçalho com saldo, abas como fichas, conteúdo em colunas que viram uma só no celular */
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --ink:#12201b; --muted:#5b6b64; --line:#dfe5e2;
+  --accent:#0d7a5c; --accent-soft:#d8efe6; --amber:#b86e00; --amber-soft:#fbecd3;
+  --bad:#b3261e; --bad-soft:#f8dedb; --chart2:#3b6fb6;
+  --f-display:"Sora",ui-sans-serif,system-ui,sans-serif;
+  --f-body:"Inter",ui-sans-serif,system-ui,sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0e1513; --panel:#16201d; --ink:#e4ece8; --muted:#94a69e; --line:#26332f;
+  --accent:#3fc496; --accent-soft:#173b30; --amber:#e6a23c; --amber-soft:#3a2c14;
+  --bad:#ef7d74; --bad-soft:#3d1c1a; --chart2:#7aa6e6; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1513; --panel:#16201d; --ink:#e4ece8; --muted:#94a69e; --line:#26332f;
+  --accent:#3fc496; --accent-soft:#173b30; --amber:#e6a23c; --amber-soft:#3a2c14;
+  --bad:#ef7d74; --bad-soft:#3d1c1a; --chart2:#7aa6e6; color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5}
+.wrap{max-width:1120px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:18px}
+h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;letter-spacing:-.01em}
+h1{font-size:clamp(1.5rem,3.4vw,2.1rem)}
+h2{font-size:1.15rem}
+h3{font-size:.98rem}
+p{margin:0}
+.eyebrow{font-size:.72rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600}
+.num{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--muted)}
+button,select{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+header.top{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between}
+.title-block{display:flex;flex-direction:column;gap:4px;min-width:0}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg button{border:0;background:transparent;padding:6px 14px;border-radius:999px;cursor:pointer;font-weight:500;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#fff}
+:root[data-theme="dark"] .seg button[aria-pressed="true"]{color:#06140f}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .seg button[aria-pressed="true"]{color:#06140f}}
+select{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:6px 14px;cursor:pointer;font-weight:500}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+:root[data-theme="dark"] .btn.primary{color:#06140f}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .btn.primary{color:#06140f}}
+.btn:disabled{opacity:.55;cursor:default}
+
+.banner{border-radius:12px;padding:12px 14px;background:var(--amber-soft);color:var(--ink);display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+.banner.bad{background:var(--bad-soft)}
+
+nav.tabs{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);scrollbar-width:none}
+nav.tabs button{border:0;background:none;padding:10px 14px;cursor:pointer;font-weight:500;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+nav.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+
+.grid{display:grid;gap:14px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.two{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.kpi .value{font-family:var(--f-mono);font-size:1.75rem;font-weight:500;line-height:1.1}
+.kpi .sub{font-size:.85rem;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:.78rem;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.chip.warn{background:var(--amber-soft);color:var(--amber)}
+.chip.bad{background:var(--bad-soft);color:var(--bad)}
+.chip.neutral{background:var(--line);color:var(--muted)}
+
+.chart{position:relative;width:100%}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart text{fill:var(--muted);font-family:var(--f-mono);font-size:10px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:.78rem;padding:6px 8px;border-radius:8px;white-space:nowrap;transform:translate(-50%,-100%);z-index:2}
+.empty{color:var(--muted);font-size:.9rem;padding:18px 0;text-align:center}
+
+.hbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;font-size:.9rem}
+.hbar .track{grid-column:1/-1;height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-bottom:6px}
+.hbar .fill{height:100%;background:var(--accent);border-radius:4px}
+
+.list{display:flex;flex-direction:column;gap:10px;margin:0;padding:0;list-style:none}
+.vrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
+.rank{font-family:var(--f-mono);color:var(--muted);width:1.6em;text-align:right}
+.vtitle{overflow-wrap:anywhere}
+.vtitle a{color:inherit;text-decoration:none}
+.vtitle a:hover{text-decoration:underline}
+
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:.86rem;min-width:860px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal;min-width:240px}
+th{font-weight:600;color:var(--muted);cursor:pointer;user-select:none;position:sticky;top:0;background:var(--panel)}
+th[aria-sort]{color:var(--ink)}
+tbody tr:hover{background:var(--accent-soft)}
+td.num{font-family:var(--f-mono)}
+
+.rec{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.rec:last-child{border-bottom:0}
+.rec .tag{grid-row:1/3;align-self:start;margin-top:2px}
+.rec p{color:var(--muted);font-size:.9rem}
+
+.md{display:flex;flex-direction:column;gap:8px;overflow-wrap:anywhere}
+.md h1,.md h2,.md h3{font-size:1rem;margin-top:6px}
+.md ul,.md ol{margin:0;padding-left:1.3em;display:flex;flex-direction:column;gap:4px}
+.md code{font-family:var(--f-mono);font-size:.85em;background:var(--line);padding:1px 4px;border-radius:4px}
+
+.chat{display:flex;flex-direction:column;gap:12px;min-height:420px}
+.msgs{display:flex;flex-direction:column;gap:12px}
+.msg{max-width:min(720px,100%);padding:12px 14px;border-radius:14px;min-width:0}
+.msg.user{align-self:flex-end;background:var(--accent);color:#fff;white-space:pre-wrap}
+:root[data-theme="dark"] .msg.user{color:#06140f}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .msg.user{color:#06140f}}
+.msg.ai{align-self:flex-start;background:var(--panel);border:1px solid var(--line)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{border:1px dashed var(--line);background:var(--panel);border-radius:999px;padding:6px 12px;cursor:pointer;font-size:.86rem;text-align:left}
+.chips button:hover{border-color:var(--accent);border-style:solid}
+.composer{display:flex;gap:8px;align-items:flex-end;position:sticky;bottom:0;background:var(--bg);padding-block:8px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+.composer textarea{flex:1;min-width:0;resize:vertical;min-height:46px;max-height:200px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--panel);color:var(--ink);font:inherit}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.foot{font-size:.8rem;color:var(--muted)}
+.field{display:flex;flex-direction:column;gap:4px}
+.field input[type=text],.field textarea{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0}
+.field input[type=file]{font-size:.88rem;max-width:100%}
+.thumbs{display:flex;gap:6px;overflow-x:auto}
+.thumbs img{height:84px;border-radius:6px;border:1px solid var(--line);flex:none}
+.score{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.score .big{font-family:var(--f-mono);font-size:2.4rem;font-weight:500;line-height:1}
+.evitem{border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.evitem summary{cursor:pointer;color:var(--accent);font-size:.88rem}
+.cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.cmp div{background:var(--bg);border-radius:8px;padding:8px 10px;font-size:.85rem}
+.cmp b{display:block;font-family:var(--f-mono);font-weight:500;font-size:1rem}
+.evitem select{max-width:100%}
+.rc{display:flex;flex-direction:column;gap:4px;max-width:min(560px,90%)}
+.rc.me{align-self:flex-end;align-items:flex-end}
+.rc .who{font-size:.75rem;color:var(--muted)}
+.rc .bubble{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.rc.me .bubble{background:var(--accent-soft);border-color:transparent}
+.rc img{max-width:100%;max-height:320px;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;display:block}
+.rc .del{border:0;background:none;color:var(--muted);font-size:.75rem;cursor:pointer;padding:0}
+#lightbox{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+#lightbox[hidden]{display:none!important}
+#lightbox img{max-width:100%;max-height:85vh;border-radius:8px}
+.tabs .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin-left:6px;vertical-align:middle}
+.explain{font-size:.86rem;color:var(--muted)}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+</style>
+<style>
+*{box-sizing:border-box}
+html{color-scheme:light}
+body{margin:0;font-size:15px}
+[hidden]{display:none!important}
+img{max-width:100%}
+#login{position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
+#login form{width:min(380px,100%)}
+.who{font-size:.85rem;color:var(--muted)}
+.steps{display:flex;flex-direction:column;gap:14px;margin:0;padding:0;list-style:none;counter-reset:passo}
+.steps>li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;counter-increment:passo}
+.steps>li::before{content:counter(passo);font-family:var(--f-mono);width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:.85rem}
+.steps>li>div{display:flex;flex-direction:column;gap:8px;min-width:0}
+.qa{display:flex;flex-direction:column;gap:10px}
+.qrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.qrow span{flex:1 1 260px;min-width:0}
+.qrow .acts{display:flex;gap:6px;flex-wrap:wrap}
+.btn.sm{padding:4px 10px;font-size:.84rem}
+.prog{height:8px;background:var(--line);border-radius:4px;overflow:hidden}
+.prog div{height:100%;background:var(--accent);width:0}
+.field input[type=datetime-local]{border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit}
+a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:.88rem;z-index:40}
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <form class="card" id="loginForm">
+    <span class="eyebrow">Ultra Contabilidade</span>
+    <h1 style="font-size:1.5rem">Balancete do Canal</h1>
+    <label class="field"><span class="eyebrow">Seu nome</span><input type="text" id="lgNome" maxlength="30" autocomplete="username" required></label>
+    <label class="field"><span class="eyebrow">Senha do painel</span><input type="password" id="lgSenha" autocomplete="current-password" required style="border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit"></label>
+    <button class="btn primary" type="submit" id="lgBtn">Entrar</button>
+    <p class="explain" id="lgMsg"></p>
+  </form>
+</div>
+
+<div class="wrap">
+  <header class="top">
+    <div class="title-block">
+      <span class="eyebrow" id="channelLine">YouTube · carregando canal…</span>
+      <h1>Balancete do Canal</h1>
+      <span class="muted" id="updated">Buscando dados do YouTube…</span>
+    </div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Nível de detalhe">
+        <button id="modeSimple" aria-pressed="true">Simples</button>
+        <button id="modeDetail" aria-pressed="false">Detalhado</button>
+      </div>
+      <select id="period" aria-label="Período">
+        <option value="7">Últimos 7 dias</option>
+        <option value="28" selected>Últimos 28 dias</option>
+        <option value="90">Últimos 90 dias</option>
+      </select>
+      <button class="btn" id="refresh">Atualizar</button>
+      <span class="who" id="who"></span>
+      <button class="btn" id="sair">Sair</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+
+
+  <!-- VISÃO GERAL -->
+  <section id="tab-geral" data-tab="geral" class="grid">
+    <div class="grid kpis" id="kpis"></div>
+    <div class="card" id="simpleSummary">
+      <h2>Em poucas palavras</h2>
+      <ul class="list" id="plainList"></ul>
+    </div>
+    <div class="card" id="dailyCard">
+      <div class="row"><h2>Views por dia</h2><span class="muted" id="dailyNote"></span></div>
+      <div class="chart" id="chartViews"></div>
+    </div>
+    <div class="grid two" id="detailCharts">
+      <div class="card"><h3>Minutos assistidos por dia</h3><div class="chart" id="chartMin"></div></div>
+      <div class="card"><h3>Inscritos ganhos e perdidos</h3><div class="chart" id="chartSubs"></div></div>
+    </div>
+    <div class="card" id="topCard">
+      <div class="row"><h2>Vídeos que mais funcionaram</h2><span class="chip neutral" title="Nota de 0 a 100: 35% views, 30% quanto assistiram, 20% inscritos por mil views, 15% compartilhamentos">nota 0–100</span></div>
+      <ol class="list" id="topList"></ol>
+    </div>
+  </section>
+
+  <!-- VÍDEOS -->
+  <section id="tab-videos" data-tab="videos" class="grid" hidden>
+    <div class="row"><h2>Todos os vídeos no período</h2><span class="explain">Clique no título da coluna para ordenar.</span></div>
+    <div class="tablewrap"><table id="vtable"><thead><tr></tr></thead><tbody></tbody></table></div>
+    <p class="explain">% assistida é a média de quanto de cada vídeo as pessoas viram. Em Shorts, acima de 60% é bom; em vídeos longos, acima de 40%.</p>
+  </section>
+
+  <!-- AUDIÊNCIA -->
+  <section id="tab-audiencia" data-tab="audiencia" class="grid" hidden>
+    <div class="grid two">
+      <div class="card"><h2>De onde vêm as views</h2><div id="sources"></div></div>
+      <div class="card"><h2>Shorts x vídeos longos</h2><div id="types"></div></div>
+    </div>
+    <div class="card"><div class="row"><h2>Melhor dia para postar</h2><span class="explain">Mediana de views nos 7 dias após publicar</span></div><div class="chart" id="chartDays"></div></div>
+  </section>
+
+  <!-- RETENÇÃO -->
+  <section id="tab-retencao" data-tab="retencao" class="grid" hidden>
+    <div class="card">
+      <div class="row"><h2>Onde o público sai do vídeo</h2>
+        <select id="retVideo" aria-label="Vídeo"></select></div>
+      <div class="chart" id="chartRet"></div>
+      <p class="explain" id="retNote">Escolha um vídeo para ver a curva de retenção.</p>
+      <div class="row"><span class="explain">Linha cheia: % do público ainda assistindo. Tracejada: comparação com vídeos parecidos (50% = na média).</span>
+        <button class="btn" id="retAsk">Analisar este vídeo no Claude</button></div>
+    </div>
+  </section>
+
+  <!-- ANTES DE POSTAR (teste) -->
+  <section id="tab-antes" data-tab="antes" class="grid" hidden>
+    <div class="banner"><span><strong>Função em teste.</strong> O Claude avalia o vídeo antes de postar e dá uma nota e um palpite de resultado. Depois que o vídeo sai, o painel busca os números reais sozinho e usa a diferença para as próximas avaliações ficarem mais certeiras.</span></div>
+    <div class="grid two">
+      <div class="card">
+        <h2>Avaliar um vídeo novo</h2>
+        <ol class="steps">
+          <li><div>
+            <strong>Preencha o que tiver</strong>
+            <label class="field"><span class="eyebrow">Arquivo do vídeo (opcional)</span><input type="file" id="evFile" accept="video/*"></label>
+            <p class="explain" id="evFileNote">O painel tira imagens do vídeo (mais no começo, por causa do gancho) e junta tudo numa imagem só para você anexar no Claude.</p>
+            <div class="thumbs" id="evThumbs"></div>
+            <label class="field"><span class="eyebrow">Título que pretende usar</span><input type="text" id="evTitle" maxlength="120" placeholder="Ex.: Quanto de imposto tem na gasolina?"></label>
+            <label class="field"><span class="eyebrow">Roteiro, fala ou legenda</span><textarea id="evScript" rows="5" maxlength="6000" placeholder="Cole o que é falado no vídeo, principalmente os primeiros segundos."></textarea></label>
+            <div class="seg" role="group" aria-label="Formato">
+              <button type="button" id="evShort" aria-pressed="true">Short</button>
+              <button type="button" id="evLong" aria-pressed="false">Vídeo longo</button>
+            </div>
+          </div></li>
+          <li><div>
+            <strong>Leve para o Claude</strong>
+            <div class="row" style="justify-content:flex-start">
+              <button class="btn primary" type="button" id="evCopy">Copiar pedido de avaliação</button>
+              <button class="btn" type="button" id="evSheet" hidden>Baixar imagem dos quadros</button>
+              <a class="btn" id="evOpen" href="https://claude.ai/new" target="_blank" rel="noopener">Abrir o Claude</a>
+            </div>
+            <p class="explain">Cole o pedido numa conversa nova e anexe a imagem dos quadros, se tiver. O pedido já leva os números do canal e o histórico de acertos e erros.</p>
+          </div></li>
+          <li><div>
+            <strong>Traga a resposta de volta</strong>
+            <textarea id="evAnswer" rows="5" placeholder="Cole aqui a resposta inteira do Claude (o bloco com { … })" style="border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0"></textarea>
+            <div class="row" style="justify-content:flex-start"><button class="btn primary" type="button" id="evSave">Salvar avaliação</button></div>
+            <p class="explain" id="evStatus"></p>
+          </div></li>
+        </ol>
+      </div>
+      <div class="card" id="evResult">
+        <h2>Resultado da avaliação</h2>
+        <div id="evOut"><div class="empty">A avaliação aparece aqui depois que você colar a resposta.</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row"><h2>Previsto x real</h2><span class="explain" id="calibNote"></span></div>
+      <p class="explain">Depois de postar, vincule a avaliação ao vídeo publicado. Uns 9 dias depois da publicação o painel mede os 7 primeiros dias (o YouTube demora uns 2 dias para fechar os números) e, depois de 30 dias, o primeiro mês.</p>
+      <div class="list" id="evHistory"><div class="empty">Nenhuma avaliação salva ainda.</div></div>
+    </div>
+  </section>
+
+  <!-- RECADOS -->
+  <section id="tab-recados" data-tab="recados" class="grid" hidden>
+    <div class="card chat">
+      <div class="row"><h2>Recados</h2><span class="explain">Só entre quem entra com a senha do painel.</span></div>
+      <div class="msgs" id="rcList"><div class="empty">Carregando recados…</div></div>
+      <div class="thumbs" id="rcPreview"></div>
+      <form class="composer" id="rcForm">
+        <label class="btn" for="rcFile" title="Anexar imagem" style="display:inline-flex;align-items:center">Imagem</label>
+        <input type="file" id="rcFile" accept="image/*" hidden>
+        <textarea id="rcText" rows="2" maxlength="4000" placeholder="Escreva um recado, cole um print (Ctrl+V) ou arraste uma imagem"></textarea>
+        <button class="btn primary" id="rcSend" type="submit">Enviar</button>
+      </form>
+      <p class="explain" id="rcStatus"></p>
+    </div>
+  </section>
+  <div id="lightbox" hidden><img id="lbImg" alt="Imagem do recado"><button class="btn" id="lbClose" type="button">Fechar</button></div>
+
+  <!-- RECOMENDAÇÕES -->
+  <section id="tab-recs" data-tab="recs" class="grid" hidden>
+    <div class="card">
+      <h2>Recomendações a partir dos números</h2>
+      <p class="explain">Calculadas direto dos dados do período.</p>
+      <div id="recs"></div>
+    </div>
+    <div class="card">
+      <h2>Plano de conteúdo com o Claude</h2>
+      <p class="explain">O Claude lê os números do canal e sugere próximos vídeos, ganchos e títulos. Usa o plano do Claude de quem clicar, sem custo extra.</p>
+      <div id="planCta"></div>
+    </div>
+  </section>
+
+  <!-- PERGUNTE AO CLAUDE -->
+  <section id="tab-chat" data-tab="chat" class="grid" hidden>
+    <div class="card">
+      <div class="row"><h2>Pergunte ao Claude sobre o canal</h2>
+        <div class="seg" role="group" aria-label="Tipo de resposta">
+          <button id="ansSimple" aria-pressed="true">Resposta simples</button>
+          <button id="ansDetail" aria-pressed="false">Análise completa</button>
+        </div></div>
+      <p class="explain"><strong>Abrir no Claude</strong> abre uma conversa nova já com a pergunta. Funciona para quem tem o conector “Youtube MCP” no Claude: ele busca os números sozinho. <strong>Copiar com os dados</strong> leva a pergunta junto com os números desta tela, para colar em qualquer conversa.</p>
+      <div class="qa" id="suggest"></div>
+      <label class="field"><span class="eyebrow">Sua pergunta</span>
+        <textarea id="ask" rows="3" placeholder="Ex.: analise meus vídeos e me recomende conteúdos parecidos com os melhores" style="border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font:inherit;min-width:0"></textarea></label>
+      <div class="row" style="justify-content:flex-start" id="askCta"></div>
+    </div>
+  </section>
+
+  <!-- AGENDAR UPLOAD -->
+  <section id="tab-agendar" data-tab="agendar" class="grid" hidden>
+    <div class="card" id="agSetup" hidden>
+      <h2>Agendador ainda não configurado</h2>
+      <p>Para enviar e agendar vídeos daqui, a VPS precisa de uma autorização extra do canal, com permissão de envio. O passo a passo está no README do projeto (seção “Agendador de upload”).</p>
+      <p class="explain">Enquanto isso, dá para agendar direto no YouTube Studio: envie o vídeo, escolha “Programar” e defina a data.</p>
+    </div>
+    <div class="grid two" id="agForm" hidden>
+      <form class="card" id="agFormEl">
+        <h2>Agendar um vídeo</h2>
+        <label class="field"><span class="eyebrow">Arquivo do vídeo</span><input type="file" id="agFile" accept="video/*" required></label>
+        <label class="field"><span class="eyebrow">Título</span><input type="text" id="agTitle" maxlength="100" required></label>
+        <label class="field"><span class="eyebrow">Descrição</span><textarea id="agDesc" rows="4" maxlength="4800"></textarea></label>
+        <label class="field"><span class="eyebrow">Tags (separadas por vírgula)</span><input type="text" id="agTags" maxlength="400" placeholder="MEI, imposto de renda, contabilidade"></label>
+        <label class="field"><span class="eyebrow">Publicar em (horário de Brasília)</span><input type="datetime-local" id="agWhen" required></label>
+        <div class="prog" id="agProg" hidden><div></div></div>
+        <div class="row"><span class="explain" id="agStatus"></span><button class="btn primary" type="submit" id="agGo">Enviar e agendar</button></div>
+        <p class="explain">O vídeo sobe como privado e o YouTube o deixa público no horário escolhido. Em projetos do Google Cloud ainda não verificados, o YouTube pode manter o vídeo privado mesmo depois do horário: confira no Studio nas primeiras vezes.</p>
+      </form>
+      <div class="card"><h2>Envios</h2><div class="list" id="agList"><div class="empty">Nenhum envio ainda.</div></div></div>
+    </div>
+  </section>
+
+  <p class="foot" id="foot">Dados: YouTube Analytics do canal, atualizados a cada 10 minutos. Impressões e CTR de miniatura só aparecem no YouTube Studio.</p>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

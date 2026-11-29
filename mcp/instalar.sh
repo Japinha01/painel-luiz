@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Instala o MCP do YouTube numa VPS Ubuntu/Debian como serviço fixo, com HTTPS.
+# Instala o MCP do YouTube e o site do painel numa VPS Ubuntu/Debian, como serviços fixos, com HTTPS.
+# O site fica na raiz do domínio (com senha) e o MCP fica escondido no caminho secreto.
 # Uso (como root, dentro da pasta do projeto):
 #   bash instalar.sh mcp.seudominio.com.br seu@email.com
 # Pode rodar de novo para atualizar o código: ele mantém o .env e o segredo.
@@ -11,10 +12,11 @@ if [[ -z "$DOMINIO" || -z "$EMAIL" ]]; then
 fi
 [[ $EUID -eq 0 ]] || { echo "Rode como root (ou com sudo)."; exit 1; }
 cd "$(dirname "$0")"
-for f in comum.py servidor.py requirements.txt; do [[ -f $f ]] || { echo "Falta $f nesta pasta."; exit 1; }; done
+for f in comum.py servidor.py painel_servidor.py requirements.txt painel/index.html painel/app.js; do [[ -f $f ]] || { echo "Falta $f nesta pasta."; exit 1; }; done
 
 APP=/opt/youtube-mcp
 PORTA=8811
+PORTA_PAINEL=8812
 USUARIO=ytmcp
 
 echo "==> 1/7 Conferindo se as portas 80/443 já têm outro servidor web"
@@ -39,7 +41,9 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || { 
 echo "==> 3/7 Copiando o código para $APP"
 id "$USUARIO" &>/dev/null || useradd --system --home "$APP" --shell /usr/sbin/nologin "$USUARIO"
 mkdir -p "$APP"
-cp comum.py servidor.py requirements.txt "$APP"/
+cp comum.py servidor.py painel_servidor.py requirements.txt "$APP"/
+mkdir -p "$APP/painel" "$APP/dados"
+cp -r painel/. "$APP/painel/"
 python3 -m venv "$APP/.venv"
 "$APP/.venv/bin/pip" install -q --upgrade pip
 "$APP/.venv/bin/pip" install -q -r "$APP/requirements.txt"
@@ -65,6 +69,20 @@ EOF
 else
   echo "  .env já existe, mantendo (apague $APP/.env para trocar as credenciais)."
   sed -i "s/^MCP_HOST_PUBLICO=.*/MCP_HOST_PUBLICO=$DOMINIO/" "$APP/.env"
+fi
+if ! grep -q '^PAINEL_SENHA=' "$APP/.env"; then
+  echo "Escolha a senha do site do painel (quem for ver o canal usa a mesma; mínimo 8 caracteres):"
+  while true; do
+    read -rsp "  Senha do painel: " PSENHA; echo
+    [[ ${#PSENHA} -ge 8 && "$PSENHA" != *[\\\"\']* ]] && break
+    echo "  Precisa ter pelo menos 8 caracteres e não pode ter aspas nem barra invertida."
+  done
+  {
+    echo "PAINEL_SENHA=$PSENHA"
+    echo "PAINEL_CHAVE=$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+    echo "PAINEL_PORTA=$PORTA_PAINEL"
+    echo "PAINEL_DADOS=$APP/dados"
+  } >> "$APP/.env"
 fi
 chown -R "$USUARIO":"$USUARIO" "$APP"
 chmod 600 "$APP/.env"
@@ -93,11 +111,37 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
+cat > /etc/systemd/system/youtube-painel.service <<EOF
+[Unit]
+Description=Site do painel do canal
+After=network-online.target youtube-mcp.service
+Wants=network-online.target
+
+[Service]
+User=$USUARIO
+WorkingDirectory=$APP
+EnvironmentFile=$APP/.env
+ExecStart=$APP/.venv/bin/python $APP/painel_servidor.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$APP
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+chown -R "$USUARIO":"$USUARIO" "$APP"
 systemctl daemon-reload
-systemctl enable --now youtube-mcp >/dev/null
-systemctl restart youtube-mcp
+for s in youtube-mcp youtube-painel; do
+  systemctl enable --now $s >/dev/null
+  systemctl restart $s
+done
 sleep 3
-systemctl is-active --quiet youtube-mcp || { echo "O serviço não subiu. Veja: journalctl -u youtube-mcp -n 50"; exit 1; }
+systemctl is-active --quiet youtube-mcp || { echo "O MCP não subiu. Veja: journalctl -u youtube-mcp -n 50"; exit 1; }
+systemctl is-active --quiet youtube-painel || { echo "O site do painel não subiu. Veja: journalctl -u youtube-painel -n 50"; exit 1; }
 
 echo "==> 6/7 Configurando o nginx para $DOMINIO"
 cat > /etc/nginx/sites-available/youtube-mcp <<EOF
@@ -105,7 +149,8 @@ server {
     listen 80;
     server_name $DOMINIO;
 
-    location / {
+    # MCP: só no caminho secreto
+    location /$SEGREDO/ {
         proxy_pass http://127.0.0.1:$PORTA;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
@@ -114,6 +159,28 @@ server {
         proxy_set_header Connection "";
         proxy_buffering off;
         proxy_cache off;
+        proxy_read_timeout 300s;
+    }
+
+    # envio de vídeos do agendador (arquivos grandes, sem guardar na memória do nginx)
+    location /api/agendamentos {
+        client_max_body_size 4096m;
+        proxy_request_buffering off;
+        proxy_pass http://127.0.0.1:$PORTA_PAINEL;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # site do painel
+    location / {
+        client_max_body_size 10m;
+        proxy_pass http://127.0.0.1:$PORTA_PAINEL;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
         proxy_read_timeout 300s;
     }
 }
@@ -132,7 +199,11 @@ if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
   echo "Espere alguns minutos e rode este script de novo (ele continua de onde parou)."
   exit 1
 fi
-certbot --nginx -d "$DOMINIO" -m "$EMAIL" --agree-tos -n --redirect -q
+if [[ -d "/etc/letsencrypt/live/$DOMINIO" ]]; then
+  certbot install --nginx --cert-name "$DOMINIO" -n --redirect -q   # certificado já existe: só reaplica no nginx novo
+else
+  certbot --nginx -d "$DOMINIO" -m "$EMAIL" --agree-tos -n --redirect -q
+fi
 
 URL="https://$DOMINIO/$SEGREDO/mcp"
 echo
@@ -143,6 +214,8 @@ if curl -s -X POST "$URL" -H 'Content-Type: application/json' -H 'Accept: applic
 else
   echo "O serviço subiu mas o teste falhou. Veja: journalctl -u youtube-mcp -n 50"
 fi
+COD=$(curl -s -o /dev/null -w '%{http_code}' "https://$DOMINIO/")
+[[ "$COD" == "200" ]] && echo "Site do painel no ar: https://$DOMINIO/" || echo "O site respondeu $COD. Veja: journalctl -u youtube-painel -n 50"
 echo
 echo "================================================================"
 echo " URL do conector (trate como senha):"
