@@ -286,6 +286,34 @@ def _token_escrita_env():
     return os.environ.get("YT_ESCRITA_REFRESH_TOKEN") or os.environ.get("YT_UPLOAD_REFRESH_TOKEN")
 
 
+LIMITE_ENVIOS_DIA = int(os.environ.get("PAINEL_ENVIOS_DIA", 4))  # cada envio gasta ~1/6 da cota diária da API
+
+
+def _dia_da_cota():
+    """A cota do YouTube renova à meia-noite do horário do Pacífico. Devolve (início do dia atual, próxima renovação) em UTC."""
+    try:
+        from zoneinfo import ZoneInfo
+        fuso = ZoneInfo("America/Los_Angeles")
+    except Exception:
+        fuso = dt.timezone(dt.timedelta(hours=-8))
+    agora = dt.datetime.now(fuso)
+    inicio = agora.replace(hour=0, minute=0, second=0, microsecond=0)
+    return inicio.astimezone(dt.timezone.utc), (inicio + dt.timedelta(days=1)).astimezone(dt.timezone.utc)
+
+
+def envios_hoje():
+    inicio, renova = _dia_da_cota()
+    n = 0
+    for x in ler("agendamentos.json", []):
+        try:
+            quando = dt.datetime.fromisoformat(x["criado_em"])
+        except (KeyError, ValueError):
+            continue
+        if quando >= inicio and not (x.get("status") == "erro" and not x.get("video_id")):
+            n += 1
+    return n, renova
+
+
 def upload_configurado():
     return bool(_token_escrita_env())
 
@@ -724,11 +752,18 @@ class Painel(BaseHTTPRequestHandler):
     # ---- agendador
     def agendamentos(self, metodo, resto, q):
         if metodo == "GET" and not resto:
-            return self.responder(200, {"configurado": upload_configurado(),
+            usados, renova = envios_hoje()
+            return self.responder(200, {"configurado": upload_configurado(), "limite": LIMITE_ENVIOS_DIA, "usados_hoje": usados,
+                                        "renova_em": renova.isoformat().replace("+00:00", "Z"),
                                         "itens": sorted(ler("agendamentos.json", []), key=lambda a: a["criado_em"], reverse=True)[:50]})
         if metodo == "POST" and not resto:
             if not upload_configurado():
                 raise ErroHTTP(503, "O agendador ainda não foi configurado na VPS (veja o README).")
+            usados, renova = envios_hoje()
+            if usados >= LIMITE_ENVIOS_DIA:
+                hora = renova.astimezone(dt.timezone(dt.timedelta(hours=-3))).strftime("%H:%M")
+                raise ErroHTTP(429, f"Limite de {LIMITE_ENVIOS_DIA} envios por dia atingido. Libera de novo às {hora} (horário de Brasília). "
+                                    "Dá para enviar pelo YouTube Studio, que não conta no limite.")
             tam = int(self.headers.get("Content-Length") or 0)
             tipo = self.headers.get("Content-Type", "")
             if not tipo.startswith("video/") or not txt(q.get("arquivo"), 120).lower().endswith(EXT_VIDEO):

@@ -878,7 +878,7 @@ function renderRecados(force){
 }
 
 // ---------- AGENDAR UPLOAD ----------
-let agPendenteAntes = false;
+let agPendenteAntes = false, agCota = null;
 let agItems = [], agConf = null, prog = null, progErr = null;
 async function loadProgramados(fresh){
   try{ const j = await api("/api/dados/videos_agendados" + (fresh ? "?fresco=1" : "")); prog = j.dados || []; progErr = null; }
@@ -908,7 +908,7 @@ function renderProgramados(box, max){
 }
 const AG_STATUS = {recebendo:["recebendo","warn"], enviando:["enviando ao YouTube","warn"], agendado:["agendado",""], enviado:["enviado",""], erro:["erro","bad"], excluido:["excluído","neutral"]};
 async function loadAgenda(){
-  try{ const j = await api("/api/agendamentos"); agItems = j.itens || []; agConf = !!j.configurado; }catch(e){ agConf = false; }
+  try{ const j = await api("/api/agendamentos"); agItems = j.itens || []; agConf = !!j.configurado; agCota = {limite:j.limite, usados:j.usados_hoje, renova:j.renova_em}; }catch(e){ agConf = false; }
   if (S.tab === "agendar" || S.tab === "upload") renderAgenda();
   const pendente = agItems.some(x => x.status === "recebendo" || x.status === "enviando");
   if (pendente) setTimeout(loadAgenda, 5000);
@@ -917,6 +917,13 @@ async function loadAgenda(){
 }
 function renderAgenda(){
   renderProgramadosDetalhe($("progList"));
+  if (agCota && agCota.limite){
+    const cheio = agCota.usados >= agCota.limite;
+    const hora = agCota.renova ? new Date(agCota.renova).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) : "";
+    $("agCota").textContent = "Envios hoje: " + agCota.usados + " de " + agCota.limite + (cheio ? " · limite atingido, libera às " + hora + ". Pelo YouTube Studio dá para enviar sem limite." : " · o contador zera às " + hora + ".");
+    $("agCota").classList.toggle("msg-erro", cheio);
+    $("agGo").disabled = cheio;
+  }
   $("agSetup").hidden = agConf !== false; $("agForm").hidden = !agConf;
   const box = $("agList");
   if (!agItems.length){ box.innerHTML = '<div class="empty">Nenhum envio ainda.</div>'; return; }
