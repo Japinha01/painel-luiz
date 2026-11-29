@@ -1049,7 +1049,7 @@ async function loadComentarios(fresh){
   catch(e){ cmErr = e; }
   if (S.tab === "comentarios") renderComentarios();
 }
-const quandoCurto = (iso) => { const d = new Date(iso), h = (Date.now() - d) / 3600000; return h < 1 ? "agora" : h < 24 ? Math.round(h) + "h" : h < 24*30 ? Math.round(h/24) + "d" : d.toLocaleDateString("pt-BR"); };
+const quandoCurto = (iso) => { const d = new Date(iso), m = (Date.now() - d) / 60000; return m < 1 ? "agora" : m < 60 ? Math.floor(m) + " min" : m < 1440 ? Math.floor(m/60) + "h" : m < 43200 ? Math.floor(m/1440) + "d" : d.toLocaleDateString("pt-BR"); };
 function fotoAutor(url){ const i = document.createElement("img"); i.alt = ""; i.loading = "lazy"; i.referrerPolicy = "no-referrer"; if (typeof url === "string" && url.startsWith("https://")) i.src = url; return i; }
 function cmFiltrados(){
   return (cms || []).filter(c => (!cmVid || c.video_id === cmVid) && (cmFiltro === "todos" || (!c.do_canal && !c.respondido_pelo_canal)));
