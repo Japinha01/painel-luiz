@@ -157,7 +157,12 @@ function renderTabs(){
   for (const [id, label] of vis){
     sub.appendChild(botaoAba(label, id === S.tab, id === "recados" && rcUnread && S.tab !== "recados", () => irPara(id)));
   }
-  const ativo = sub.querySelector('[aria-selected="true"]'); if (ativo && ativo.scrollIntoView) ativo.scrollIntoView({block:"nearest", inline:"nearest"});
+  // Só rola a barra de subabas na horizontal; scrollIntoView rolava a página inteira para o topo
+  const ativo = sub.querySelector('[aria-selected="true"]');
+  if (ativo && sub.scrollWidth > sub.clientWidth){
+    const x = ativo.offsetLeft - sub.offsetLeft;
+    if (x < sub.scrollLeft || x + ativo.offsetWidth > sub.scrollLeft + sub.clientWidth) sub.scrollLeft = Math.max(0, x - 8);
+  }
   document.querySelectorAll("section[data-tab]").forEach(s => { s.hidden = s.dataset.tab !== S.tab; });
   $("modeSimple").setAttribute("aria-pressed", String(S.mode === "simples"));
   $("modeDetail").setAttribute("aria-pressed", String(S.mode === "detalhado"));
@@ -939,7 +944,7 @@ async function loadRecados(){
     rcMsgs = j.itens || []; rcMe = j.eu;
     const last = rcMsgs.length ? rcMsgs[rcMsgs.length-1].id : "";
     if (rcSeen === null) rcSeen = last;
-    if (last !== rcSeen && S.tab !== "recados" && String(rcMsgs[rcMsgs.length-1].autor || "").toLowerCase() !== String(rcMe || "").toLowerCase()){ rcUnread = true; renderTabs(); }
+    if (!rcUnread && last !== rcSeen && S.tab !== "recados" && String(rcMsgs[rcMsgs.length-1].autor || "").toLowerCase() !== String(rcMe || "").toLowerCase()){ rcUnread = true; renderTabs(); }
     if (S.tab === "recados"){ rcSeen = last; renderRecados(); }
   }catch(e){}
 }
@@ -1746,7 +1751,9 @@ $("retVideo").onchange = (e) => { retSel = e.target.value; loadRet(retSel); };
 $("ansSimple").onclick = () => { S.ans = "simples"; $("ansSimple").setAttribute("aria-pressed","true"); $("ansDetail").setAttribute("aria-pressed","false"); };
 $("ansDetail").onclick = () => { S.ans = "detalhado"; $("ansSimple").setAttribute("aria-pressed","false"); $("ansDetail").setAttribute("aria-pressed","true"); };
 $("retAsk").onclick = () => { const v = videosMerged().find(x => x.id === retSel); if (!v) return; abrirClaude("Analise a retenção do vídeo “" + v.titulo + "” (id " + v.id + ") com a ferramenta curva_retencao. Onde o público sai, por que provavelmente, e o que mudar no gancho e no ritmo?", S.mode === "detalhado" ? "detalhado" : "simples"); };
-let rz = 0; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 150); });
+// No celular a barra de endereço some/volta ao rolar e dispara "resize" só na altura: redesenhar só quando a largura muda
+let rz = 0, rzW = window.innerWidth;
+window.addEventListener("resize", () => { if (window.innerWidth === rzW) return; rzW = window.innerWidth; clearTimeout(rz); rz = setTimeout(render, 150); });
 $("sair").onclick = async () => { try{ await api("/api/sair", {method:"POST", json:{}}); }catch(e){} location.reload(); };
 
 // ---------- entrada ----------

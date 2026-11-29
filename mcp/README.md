@@ -121,7 +121,7 @@ Ver os vídeos programados já funciona com a autorização de leitura. A aba Co
 ## Segurança
 
 - A URL com o segredo é a única chave: quem tiver ela lê as métricas. Trate como senha.
-- O servidor só tem permissão de **leitura** no YouTube.
+- O MCP lê com o token de leitura. As duas ferramentas que alteram o canal (`agendar_video`, `editar_video`) usam o token de escrita (seção E) e o Claude pede confirmação antes de usar.
 - Roda com um usuário próprio sem privilégios (`ytmcp`), isolado do resto da VPS.
 
 ## Ferramentas que o Claude ganha
@@ -132,6 +132,9 @@ Ver os vídeos programados já funciona com a autorização de leitura. A aba Co
 | `listar_videos` | Vídeos recentes com views, curtidas, comentários, duração, se é Short e se está programado |
 | `videos_agendados` | Vídeos programados no Studio e a data em que vão ao ar |
 | `comentarios_recentes` | Comentários mais recentes (do canal ou de um vídeo), com respostas e se o canal já respondeu |
+| `perfil_do_publico` | Idade, gênero, países, cidades (com estado), aparelhos, onde assistem, termos de busca |
+| `agendar_video` | **Altera o canal:** programa um vídeo privado para ir ao ar numa data e hora de Brasília |
+| `editar_video` | **Altera o canal:** muda título, descrição e/ou tags de um vídeo |
 | `metricas_diarias` | Views, minutos, duração média, inscritos +/−, curtidas, compart. por dia |
 | `metricas_por_video` | Tudo por vídeo no período, incluindo % média assistida |
 | `melhores_videos` | Ranking com nota 0–100 |
