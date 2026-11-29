@@ -1305,8 +1305,12 @@ function gvSituacao(v){
   if (gvProgramado(v)) return ["Programado " + new Date(v.agendado_para).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}),"warn"];
   return VIS[v.visibilidade] || [v.visibilidade || "?","neutral"];
 }
+const gvSalvos = {};
 async function loadGerenciar(){
-  try{ const j = await api("/api/gerenciar"); gv = j.itens || []; gvPode = !!j.pode_editar; gvErr = null; }
+  try{
+    const j = await api("/api/gerenciar"); gv = j.itens || []; gvPode = !!j.pode_editar; gvErr = null;
+    for (const v of gv){ const s = gvSalvos[v.id]; if (s && s.ate > Date.now()) Object.assign(v, s.dados); }
+  }
   catch(e){ gvErr = e; }
   if (S.tab === "gerenciar") renderGerenciar();
 }
@@ -1402,7 +1406,14 @@ function renderGvDetalhe(){
       corpo.publicar_em = new Date(tQuando.value).toISOString();
     }
     salvar.disabled = true; st.textContent = "Salvando no YouTube…";
-    try{ await api("/api/gerenciar/" + v.id + "/editar", {method:"POST", json:corpo}); toast("Vídeo atualizado."); box.dataset.id = ""; await loadGerenciar(); loadProgramados(true); }
+    try{
+      const r = await api("/api/gerenciar/" + v.id + "/editar", {method:"POST", json:corpo});
+      gvSalvos[v.id] = {dados: r.salvo || {}, ate: Date.now() + 120000};  // o YouTube demora a refletir: mantém o que foi salvo
+      Object.assign(v, r.salvo || {});
+      toast("Vídeo atualizado. " + (corpo.tags.length ? corpo.tags.length + " tag(s) salvas." : ""));
+      box.dataset.id = ""; renderGerenciar(); loadProgramados(true);
+      setTimeout(loadGerenciar, 15000);
+    }
     catch(err){ st.textContent = errCopy(err); salvar.disabled = false; }
   });
   box.appendChild(form);

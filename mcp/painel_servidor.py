@@ -753,9 +753,12 @@ class Painel(BaseHTTPRequestHandler):
                 if quando.tzinfo is None or quando < dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=15):
                     raise ErroHTTP(400, "Escolha uma data pelo menos 15 minutos no futuro.")
                 novo_st["publishAt"] = quando.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
-            google_escrita("PUT", "videos", {"part": "snippet,status"}, {"id": vid, "snippet": novo_sn, "status": novo_st})
+            r = google_escrita("PUT", "videos", {"part": "snippet,status"}, {"id": vid, "snippet": novo_sn, "status": novo_st})
             esquecer_tudo()
-            return self.responder(200, {"ok": True})
+            sn2, st2 = r.get("snippet") or novo_sn, r.get("status") or novo_st
+            # devolve o que o YouTube gravou: a listagem logo depois ainda pode vir com os dados antigos por alguns segundos
+            return self.responder(200, {"ok": True, "salvo": {"titulo": sn2.get("title", ""), "descricao": sn2.get("description", ""),
+                                        "tags": sn2.get("tags", []), "visibilidade": st2.get("privacyStatus"), "agendado_para": st2.get("publishAt")}})
         if metodo == "POST" and resto[1:] == ["miniatura"]:
             tipo = self.headers.get("Content-Type", "")
             tam = int(self.headers.get("Content-Length") or 0)
