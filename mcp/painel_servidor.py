@@ -43,6 +43,7 @@ HOST = os.environ.get("PAINEL_HOST", "127.0.0.1")
 COOKIE = "painel_sessao"
 SESSAO_DIAS = 30
 CACHE_SEG = 600
+CACHE_POR_FERRAMENTA = {"comentarios_recentes": 45, "videos_agendados": 120}  # coisas que mudam rápido
 MAX_JSON = 8 * 1024 * 1024          # recados com imagem
 MAX_VIDEO = 4 * 1024 * 1024 * 1024  # 4 GB
 
@@ -106,7 +107,7 @@ def chamar(nome: str, args: dict, fresco: bool = False):
     agora = time.time()
     with _cache_lock:
         hit = _cache.get(chave)
-    if hit and not fresco and agora - hit[0] < CACHE_SEG:
+    if hit and not fresco and agora - hit[0] < CACHE_POR_FERRAMENTA.get(nome, CACHE_SEG):
         return hit[1], hit[0]
     try:
         res = func(**limpos)

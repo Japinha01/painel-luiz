@@ -121,7 +121,7 @@ function renderTabs(){
     b.setAttribute("role","tab"); b.textContent = label;
     if (id === "recados" && rcUnread && S.tab !== "recados"){ const d = document.createElement("span"); d.className = "dot"; d.title = "Recado novo"; b.appendChild(d); }
     b.setAttribute("aria-selected", String(id === S.tab));
-    b.onclick = () => { S.tab = id; store.set("bc.tab", id); renderTabs(); render(); };
+    b.onclick = () => { S.tab = id; store.set("bc.tab", id); renderTabs(); render(); if (id === "comentarios" && typeof loadComentarios === "function") loadComentarios(false); };
     nav.appendChild(b);
   }
   document.querySelectorAll("section[data-tab]").forEach(s => { s.hidden = s.dataset.tab !== S.tab; });
@@ -1208,6 +1208,7 @@ function start(me){
   started = true;
   loadAll(false); loadEvals(); loadRecados(); loadAgenda(); loadProgramados(false); loadComentarios(false);
   setInterval(() => { if (!document.hidden) loadRecados(); }, 15000);
+  setInterval(() => { if (!document.hidden && S.tab === "comentarios") loadComentarios(false); }, 60000);
 }
 buildCtas();
 render();
