@@ -50,6 +50,16 @@ MAX_VIDEO = 4 * 1024 * 1024 * 1024  # 4 GB
 RE_DATA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RE_VIDEO = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
 RE_ID = re.compile(r"^[a-f0-9]{16}$")
+EXT_VIDEO = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".wmv", ".flv", ".3gp", ".mpg", ".mpeg")
+
+
+def parece_video(inicio: bytes) -> bool:
+    """Confere a assinatura dos primeiros bytes (MP4/MOV/3GP, WebM/MKV, AVI, ASF/WMV, FLV, MPEG-PS)."""
+    return (inicio[4:8] == b"ftyp" or inicio[:4] == b"\x1a\x45\xdf\xa3" or (inicio[:4] == b"RIFF" and inicio[8:12] == b"AVI ")
+            or inicio[:4] == b"\x30\x26\xb2\x75" or inicio[:3] == b"FLV" or inicio[:4] == b"\x00\x00\x01\xba"
+            or inicio[4:8] in (b"moov", b"mdat", b"wide", b"free"))
+
+
 RE_COMENT = re.compile(r"^[A-Za-z0-9_.-]{10,120}$")
 
 # ---------------------------------------------------------------- ferramentas
@@ -633,8 +643,8 @@ class Painel(BaseHTTPRequestHandler):
                 raise ErroHTTP(503, "O agendador ainda não foi configurado na VPS (veja o README).")
             tam = int(self.headers.get("Content-Length") or 0)
             tipo = self.headers.get("Content-Type", "")
-            if not tipo.startswith("video/"):
-                raise ErroHTTP(400, "Envie um arquivo de vídeo.")
+            if not tipo.startswith("video/") or not txt(q.get("arquivo"), 120).lower().endswith(EXT_VIDEO):
+                raise ErroHTTP(400, "Envie um arquivo de vídeo (MP4, MOV, WebM…).")
             if not 0 < tam <= MAX_VIDEO:
                 raise ErroHTTP(413, "O vídeo precisa ter até 4 GB.")
             titulo = txt(q.get("titulo"), 100).strip()
@@ -663,6 +673,12 @@ class Painel(BaseHTTPRequestHandler):
                     bloco = self.rfile.read(min(1 << 20, falta))
                     if not bloco:
                         break
+                    if falta == tam and not parece_video(bloco[:16]):
+                        f.close()
+                        caminho.unlink(missing_ok=True)
+                        _marcar(item["id"], status="erro", erro="O arquivo não é um vídeo.")
+                        self.close_connection = True
+                        raise ErroHTTP(400, "Esse arquivo não é um vídeo. Nada foi enviado ao YouTube.")
                     f.write(bloco)
                     falta -= len(bloco)
             if falta:

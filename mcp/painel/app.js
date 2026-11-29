@@ -937,6 +937,10 @@ $("agFormEl").addEventListener("submit", (e) => {
   const f = $("agFile").files && $("agFile").files[0];
   const when = $("agWhen").value;
   if (!f || !when) return;
+  if (!/\.(mp4|mov|m4v|webm|mkv|avi|wmv|flv|3gp|mpe?g)$/i.test(f.name) || (f.type && !f.type.startsWith("video/"))){
+    $("agStatus").textContent = "“" + f.name + "” não é um arquivo de vídeo. Escolha um MP4, MOV ou outro formato de vídeo.";
+    return;
+  }
   const quando = new Date(when);
   if (!(quando > new Date(Date.now() + 15*60000))){ $("agStatus").textContent = "Escolha um horário pelo menos 15 minutos à frente."; return; }
   const qs = new URLSearchParams({titulo:$("agTitle").value.trim(), descricao:$("agDesc").value, tags:$("agTags").value, publicar_em: quando.toISOString(), arquivo: f.name.slice(0,120)});
