@@ -108,7 +108,7 @@ Cada cliente ganha a própria cópia do site + conector do Claude, num domínio 
 **Para cada cliente novo:**
 1. No DNS: crie **uma vez** um registro A curinga `*` apontando para o IP da VPS (no Cloudflare, com a nuvem cinza, "somente DNS"). Assim todo subdomínio novo já funciona, sem mexer no DNS por cliente.
 2. Na VPS: `cd /root/painel-luiz/mcp && sudo bash clientes.sh criar silva silva.seudominio.com.br "Painel Silva"`. Na primeira vez, ele pede o ID e a chave do cliente "Aplicativo da Web".
-3. No Google Cloud, adicione a URI de redirecionamento que o comando mostrou (`https://silva.seudominio.com.br/api/google/volta`).
+3. Google Cloud: com o painel ADM instalado, basta cadastrar **uma vez** a URI `https://adm.japax01.com.br/google/volta` no cliente "Aplicativo da Web"; o ADM repassa a volta do Google para o site de cada cliente. (Sem o ADM, cadastre `https://<dominio-do-cliente>/api/google/volta` para cada cliente.)
 4. Mande ao cliente o endereço do site, a senha comum e a URL do conector. Ele entra e clica em **Conectar canal do YouTube**.
 
 | Para | Comando |

@@ -558,16 +558,30 @@ def url_publica() -> str:
     return u.rstrip("/")
 
 
+# PAINEL_GOOGLE_VOLTA: endereço de volta único (no painel ADM) para todos os clientes. Assim o Google Cloud
+# precisa de UMA URI só; o ADM repassa a resposta para o site certo, que vem escrito no começo do "state".
+VOLTA_CENTRAL = os.environ.get("PAINEL_GOOGLE_VOLTA", "").strip()
+
+
 def volta_google() -> str:
-    return url_publica() + "/api/google/volta"
+    return VOLTA_CENTRAL or url_publica() + "/api/google/volta"
+
+
+def _meu_host() -> str:
+    return urllib.parse.urlparse(url_publica()).hostname or ""
 
 
 def estado_assinado(nome: str) -> str:
     corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + 900, "r": secrets.token_hex(8)}).encode()).decode()
-    return corpo + "." + hmac.new(CHAVE, b"google:" + corpo.encode(), hashlib.sha256).hexdigest()
+    estado = corpo + "." + hmac.new(CHAVE, b"google:" + corpo.encode(), hashlib.sha256).hexdigest()
+    return f"{_meu_host()}~{estado}" if VOLTA_CENTRAL else estado
 
 
 def confere_estado(estado: str) -> str | None:
+    if "~" in estado:
+        host, _, estado = estado.partition("~")
+        if host != _meu_host():
+            return None
     try:
         corpo, sig = estado.rsplit(".", 1)
         if not hmac.compare_digest(sig, hmac.new(CHAVE, b"google:" + corpo.encode(), hashlib.sha256).hexdigest()):

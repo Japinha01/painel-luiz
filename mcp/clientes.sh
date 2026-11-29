@@ -163,6 +163,19 @@ def_env() {  # $1 arquivo, $2 chave, $3 valor (vazio = apaga)
   cat "$tmp" > "$1"; rm -f "$tmp"
 }
 
+aplicar_volta_central() {  # [apelido] põe PAINEL_GOOGLE_VOLTA nos clientes que ainda não têm
+  [[ -f $BASE/google-volta ]] || return 0
+  local v e ap; v=$(cat $BASE/google-volta)
+  for e in $BASE/*/.env; do
+    [[ -f $e ]] || continue
+    ap=$(basename "$(dirname "$e")")
+    [[ -z "${1:-}" || "$1" == "$ap" ]] || continue
+    grep -q '^PAINEL_GOOGLE_VOLTA=.' "$e" && continue
+    def_env "$e" PAINEL_GOOGLE_VOLTA "$v"
+    [[ -n "${1:-}" ]] || systemctl restart "central-painel@$ap" 2>/dev/null || true
+  done
+}
+
 instalar_codigo_central() {  # cópia do código só do root, usada pelo painel ADM
   [[ "$(pwd)" == "$BASE/codigo" ]] && return 0
   mkdir -p $BASE/codigo
@@ -211,6 +224,7 @@ PAINEL_PORTA=$P2
 PAINEL_DADOS=$BASE/$AP/dados
 PAINEL_TESTE_ATE=$(TZ=America/Sao_Paulo date -d "+$(( ${DIAS_TESTE:-30} - 1 )) days" +%F)
 PAINEL_CONTATO=$CONTATO
+PAINEL_GOOGLE_VOLTA=$(cat $BASE/google-volta 2>/dev/null || true)
 EOF
   umask 022
   chown -R "cl-$AP:cl-$AP" "$BASE/$AP"; chmod 700 "$BASE/$AP"; chmod 600 "$BASE/$AP/.env"
@@ -226,10 +240,12 @@ EOF
   echo " Senha comum:     $SENHA   (mande para o cliente; cada pessoa pode criar a sua depois)"
   echo " Conector Claude: https://$DOM/$SEG/mcp   (trate como senha)"
   echo
-  echo " FALTA 1 PASSO no Google Cloud > Credenciais > seu cliente 'Aplicativo da Web' >"
-  echo " URIs de redirecionamento autorizados > adicionar:"
-  echo "   https://$DOM/api/google/volta"
-  echo " Depois o cliente entra no site e clica em 'Conectar canal do YouTube'."
+  if [[ ! -f $BASE/google-volta ]]; then
+    echo " FALTA 1 PASSO no Google Cloud > Credenciais > seu cliente 'Aplicativo da Web' >"
+    echo " URIs de redirecionamento autorizados > adicionar:"
+    echo "   https://$DOM/api/google/volta"
+  fi
+  echo " O cliente entra no site e clica em 'Conectar canal do YouTube'."
   echo "================================================================"
   ;;
 listar)
@@ -359,7 +375,8 @@ import json, sys
 v = dict(l.rstrip("\n").split("=", 1) for l in open(sys.argv[1], encoding="utf-8") if "=" in l)
 dom = v.get("MCP_HOST_PUBLICO", "")
 print(json.dumps({"senha": v.get("PAINEL_SENHA", ""), "conector": f"https://{dom}/{v.get('MCP_SEGREDO','')}/mcp",
-                  "redirect": f"https://{dom}/api/google/volta", "site": f"https://{dom}/"}))
+                  "redirect": v.get("PAINEL_GOOGLE_VOLTA") or f"https://{dom}/api/google/volta",
+                  "central": bool(v.get("PAINEL_GOOGLE_VOLTA")), "site": f"https://{dom}/"}))
 PY
   ;;
 google-web)
@@ -434,7 +451,12 @@ EOF
   nginx -t -q; systemctl reload nginx
   if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
   else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
+  printf 'https://%s/google/volta' "$DOM" > $BASE/google-volta
+  aplicar_volta_central
   echo "Painel ADM no ar: https://$DOM/"
+  echo "Cadastre UMA vez no Google Cloud (cliente 'Aplicativo da Web' > URIs de redirecionamento):"
+  echo "   https://$DOM/google/volta"
+  echo "Depois disso, cliente novo não precisa de URI própria."
   ;;
 opinioes)
   for d in $BASE/*/; do
@@ -545,6 +567,7 @@ atualizar)
     ap=$(basename "$d")
     copiar_codigo "$d"
     chown -R "cl-$ap:cl-$ap" "$d"
+    aplicar_volta_central "$ap"
     if systemctl is-enabled --quiet "central-painel@$ap" 2>/dev/null; then
       systemctl restart "central-mcp@$ap" "central-painel@$ap"
     fi

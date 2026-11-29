@@ -235,7 +235,7 @@ function mostrarInfo(box, j){
   linha("Site", j.site);
   linha("Senha comum", j.senha, "Cada pessoa pode criar a própria senha depois, clicando no nome.");
   linha("Conector do Claude", j.conector, "No claude.ai: Configurações > Conectores > Adicionar conector personalizado. Trate como senha.");
-  linha("URI para o Google Cloud", j.redirect, "Google Cloud > Credenciais > cliente 'Aplicativo da Web' > URIs de redirecionamento autorizados.");
+  if (!j.central) linha("URI para o Google Cloud", j.redirect, "Google Cloud > Credenciais > cliente 'Aplicativo da Web' > URIs de redirecionamento autorizados.");
 }
 
 let opinioes = null;
@@ -301,7 +301,8 @@ $("novoForm").onsubmit = async (e) => {
     const j = await api("/api/clientes", {method:"POST", json});
     const partes = json.dominio.split("."); if (partes.length > 2) store.set("adm.base", partes.slice(1).join("."));
     if (json.contato) store.set("adm.contato", json.contato);
-    $("nMsg").textContent = "Cliente criado! Falta 1 passo: adicionar a URI abaixo no Google Cloud. Depois mande ao cliente o site, a senha e o conector.";
+    $("nMsg").textContent = j.info && j.info.central ? "Cliente criado! Mande ao cliente o site, a senha e o conector."
+      : "Cliente criado! Falta 1 passo: adicionar a URI abaixo no Google Cloud. Depois mande ao cliente o site, a senha e o conector.";
     mostrarInfo($("nResultado"), j.info); $("nResultado").hidden = false;
     $("novoForm").reset(); delete $("nDominio").dataset.mexeu; $("nContato").value = store.get("adm.contato", "");
     carregar();
