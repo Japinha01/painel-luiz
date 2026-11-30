@@ -14,7 +14,8 @@
 #   bash clientes.sh cortesia <apelido>                               acesso grátis sem prazo (ex.: quem ajuda a testar)
 #   bash clientes.sh opinioes [apelido]                               mostra as opiniões deixadas no site
 #   bash clientes.sh contato <apelido> "<e-mail ou WhatsApp>"         contato que aparece para o cliente
-#   bash clientes.sh contato-padrao "<e-mail ou WhatsApp>"            contato dos clientes novos e dos que estão sem contato
+#   bash clientes.sh contato-padrao "<e-mail ou WhatsApp>" [todos]    contato dos clientes novos e dos que estão sem contato
+#                                                                     ("todos" troca também o de quem já tinha)
 #   bash clientes.sh adm-instalar <dominio>                           instala o painel ADM (site para fazer tudo isso)
 #   bash clientes.sh meta-app <app_id> <chave_secreta> [ig|fb] [config_id]  liga o botão "Conectar Instagram" em todos os clientes
 #                                                                     (ig = entra pelo Instagram, padrão; fb = pelo Facebook, com config_id opcional)
@@ -334,7 +335,7 @@ contato-padrao)
   printf '%s' "$2" > $BASE/contato-padrao
   for e in $BASE/*/.env; do
     [[ -f $e ]] || continue
-    grep -q '^PAINEL_CONTATO=.' "$e" && continue
+    [[ "${3:-}" == todos ]] || ! grep -q '^PAINEL_CONTATO=.' "$e" || continue
     ap=$(basename "$(dirname "$e")")
     def_env "$e" PAINEL_CONTATO "$2"
     systemctl restart "central-painel@$ap" 2>/dev/null || true

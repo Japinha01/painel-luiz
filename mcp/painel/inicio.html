@@ -39,12 +39,21 @@ JapaX - Central · <a href="/privacidade.html">Privacidade</a> · <a href="/term
 </footer>
 </main>
 <script>
+function contatoLinks(c){  // "WhatsApp +55 62 9... · nome@x.com": cada e-mail e telefone vira link
+  const f = document.createDocumentFragment(), re = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)|(\+?\d[\d\s().-]{8,}\d)/g;
+  let i = 0, m; c = String(c || "");
+  while ((m = re.exec(c))){
+    if (m.index > i) f.appendChild(document.createTextNode(c.slice(i, m.index)));
+    const a = document.createElement("a"); a.textContent = m[0]; a.target = "_blank"; a.rel = "noopener";
+    if (m[1]) a.href = "mailto:" + m[1];
+    else { const d = m[2].replace(/\D/g, ""); if (d.length < 10 || d.length > 13){ f.appendChild(document.createTextNode(m[0])); i = re.lastIndex; continue; } a.href = "https://wa.me/" + (d.length <= 11 ? "55" + d : d); }
+    f.appendChild(a); i = re.lastIndex;
+  }
+  if (i < c.length) f.appendChild(document.createTextNode(c.slice(i)));
+  return f;
+}
 fetch("/api/publico").then(r => r.json()).then(j => {
-  if (!j.contato) return;
-  document.querySelectorAll(".contato").forEach(e => {
-    const dig = j.contato.replace(/\D/g, ""); const a = document.createElement("a"); a.textContent = "Contato: " + j.contato; a.rel = "noopener";
-    if (/@/.test(j.contato)) a.href = "mailto:" + j.contato.trim(); else if (dig.length >= 10 && dig.length <= 13) a.href = "https://wa.me/" + (dig.length <= 11 ? "55" + dig : dig); else return;
-    e.textContent = ""; e.appendChild(a); });
+  if (j.contato) document.querySelectorAll(".contato").forEach(e => { e.textContent = "Contato: "; e.appendChild(contatoLinks(j.contato)); });
 }).catch(() => {});
 </script>
 </body></html>

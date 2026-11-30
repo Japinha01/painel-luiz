@@ -1941,14 +1941,20 @@ function aplicarMarca(painel, canal){
   if (canal) $("lgCanal").textContent = canal;
 }
 // "WhatsApp 62 98578-4985" ou "(62) 98578-4985" vira link do WhatsApp; e-mail vira mailto
-function linkContato(c){
-  const dig = String(c).replace(/\D/g, "");
-  const a = document.createElement("a"); a.textContent = c; a.target = "_blank"; a.rel = "noopener";
-  if (/@/.test(c)) a.href = "mailto:" + c.trim();
-  else if (dig.length >= 10 && dig.length <= 13) a.href = "https://wa.me/" + (dig.length <= 11 ? "55" + dig : dig);
-  else return document.createTextNode(c);
-  return a;
+function contatoLinks(c){  // "WhatsApp +55 62 9... · nome@x.com": cada e-mail e telefone vira link
+  const f = document.createDocumentFragment(), re = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)|(\+?\d[\d\s().-]{8,}\d)/g;
+  let i = 0, m; c = String(c || "");
+  while ((m = re.exec(c))){
+    if (m.index > i) f.appendChild(document.createTextNode(c.slice(i, m.index)));
+    const a = document.createElement("a"); a.textContent = m[0]; a.target = "_blank"; a.rel = "noopener";
+    if (m[1]) a.href = "mailto:" + m[1];
+    else { const d = m[2].replace(/\D/g, ""); if (d.length < 10 || d.length > 13){ f.appendChild(document.createTextNode(m[0])); i = re.lastIndex; continue; } a.href = "https://wa.me/" + (d.length <= 11 ? "55" + d : d); }
+    f.appendChild(a); i = re.lastIndex;
+  }
+  if (i < c.length) f.appendChild(document.createTextNode(c.slice(i)));
+  return f;
 }
+function linkContato(c){ return contatoLinks(c); }
 function renderTeste(){
   const t = euInfo && euInfo.teste, box = $("testeBox");
   $("opiniaoBtn").hidden = !t;
@@ -2556,7 +2562,7 @@ function renderSuporte(){
     finally{ bt.disabled = false; }
   };
   c.appendChild(f);
-  if (SUP.contato) c.appendChild(el("p","explain","Urgente? Fale direto: " + SUP.contato));
+  if (SUP.contato){ const pc = el("p","explain","Urgente? Fale direto: "); pc.appendChild(contatoLinks(SUP.contato)); c.appendChild(pc); }
   box.appendChild(c);
   const l = el("div","card"); l.appendChild(el("h2","","Meus chamados"));
   if (SUP.itens === null) l.appendChild(el("div","empty","Carregando…"));

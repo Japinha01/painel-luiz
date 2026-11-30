@@ -35,14 +35,21 @@ h1{font-size:1.7rem;line-height:1.2} h2{font-size:1.15rem;margin-top:2em} a{colo
 <p class="muted" style="margin-top:3em">Última atualização: 29/11/2026. Contato: <span class="contato">pelo contato informado na contratação</span>.</p>
 </main>
 <script>
+function contatoLinks(c){  // "WhatsApp +55 62 9... · nome@x.com": cada e-mail e telefone vira link
+  const f = document.createDocumentFragment(), re = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)|(\+?\d[\d\s().-]{8,}\d)/g;
+  let i = 0, m; c = String(c || "");
+  while ((m = re.exec(c))){
+    if (m.index > i) f.appendChild(document.createTextNode(c.slice(i, m.index)));
+    const a = document.createElement("a"); a.textContent = m[0]; a.target = "_blank"; a.rel = "noopener";
+    if (m[1]) a.href = "mailto:" + m[1];
+    else { const d = m[2].replace(/\D/g, ""); if (d.length < 10 || d.length > 13){ f.appendChild(document.createTextNode(m[0])); i = re.lastIndex; continue; } a.href = "https://wa.me/" + (d.length <= 11 ? "55" + d : d); }
+    f.appendChild(a); i = re.lastIndex;
+  }
+  if (i < c.length) f.appendChild(document.createTextNode(c.slice(i)));
+  return f;
+}
 fetch("/api/publico").then(r => r.json()).then(j => {
-  if (j.contato) document.querySelectorAll(".contato").forEach(e => {
-    e.textContent = ""; const a = document.createElement("a"); a.textContent = j.contato; a.target = "_blank"; a.rel = "noopener";
-    const dig = j.contato.replace(/\D/g, "");
-    if (/@/.test(j.contato)) a.href = "mailto:" + j.contato.trim();
-    else if (dig.length >= 10 && dig.length <= 13) a.href = "https://wa.me/" + (dig.length <= 11 ? "55" + dig : dig);
-    else { e.textContent = j.contato; return; }
-    e.appendChild(a); });
+  if (j.contato) document.querySelectorAll(".contato").forEach(e => { e.textContent = ""; e.appendChild(contatoLinks(j.contato)); });
 }).catch(() => {});
 </script>
 </body></html>
