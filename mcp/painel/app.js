@@ -2282,6 +2282,177 @@ function renderInstagram(){
   if (r === "ok"){ S.plat = "ig"; store.set("bc.plat", "ig"); S.tab = "ig_geral"; store.set("bc.tab", "ig_geral"); }
   if (msg) setTimeout(() => toast(msg), 300);
 })();
+// ---------- mídia kit: página com os números do canal e do Instagram para mandar a marcas ----------
+const KIT = {dados:null, gen:0};
+const ICON_YT = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" style="fill:var(--panel);stroke:none"/></svg>';
+const ICON_IG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke-width="2.2" style="fill:none"/><circle cx="12" cy="12" r="4" stroke-width="2.2" style="fill:none"/><circle cx="17.3" cy="6.7" r="1.3" style="stroke:none"/></svg>';
+const kitYtOk = () => !(euInfo && euInfo.google) || !!euInfo.google.conectado;
+const compacto = (v) => { v = n(v); if (v >= 1e6) return fmt1.format(v/1e6).replace(/,0$/,"") + " mi"; if (v >= 1e4) return fmt1.format(v/1e3).replace(/,0$/,"") + " mil"; return fmt.format(Math.round(v)); };
+function kitBuscar(){
+  const dias = Number($("kitDias").value) || 30, p = range(dias), gen = ++KIT.gen;
+  const pega = (f, a) => api("/api/dados/" + f + "?" + new URLSearchParams(a || {})).then(j => j.dados);
+  const yt = kitYtOk() ? Promise.allSettled([pega("canal_resumo"), pega("metricas_diarias", p), pega("metricas_por_video", {...p, limite:6}), pega("perfil_do_publico", p), pega("listar_videos", {limite:30})]) : Promise.resolve(null);
+  const ig = igInfo().conectado ? Promise.allSettled([pega("ig_resumo"), pega("ig_metricas", p), pega("ig_publico", {quem:"seguidores", periodo:"this_month"}), pega("ig_posts", {limite:30})]) : Promise.resolve(null);
+  KIT.dados = null; kitRender();
+  Promise.all([yt, ig]).then(([y, i]) => {
+    if (gen !== KIT.gen) return;
+    const v = (r) => r && r.status === "fulfilled" ? r.value : null;
+    KIT.dados = {dias, yt: y && {canal:v(y[0]), diarias:asArr(v(y[1])), videos:asArr(v(y[2])), publico:v(y[3]) || {}, lista:asArr(v(y[4])), erro: y[0].status === "rejected" ? y[0].reason : null},
+                 ig: i && {perfil:v(i[0]) || {}, met:v(i[1]) || {}, publico:v(i[2]) || {}, posts:asArr(v(i[3])), erro: i[0].status === "rejected" ? i[0].reason : null}};
+    kitRender();
+  });
+}
+function kitEditavel(cls, chave, ph){
+  const d = el("div", "kit-edit " + cls); d.contentEditable = "true"; d.dataset.ph = ph; d.textContent = store.get(chave, "");
+  d.addEventListener("input", () => store.set(chave, d.innerText.trim()));
+  d.addEventListener("paste", (e) => { e.preventDefault(); document.execCommand("insertText", false, (e.clipboardData || window.clipboardData).getData("text")); });
+  return d;
+}
+function kitBarras(titulo, itens, frase){
+  const c = el("div"); c.appendChild(el("h3","",titulo));
+  if (frase) c.appendChild(el("p","kit-frase",frase));
+  const d = el("div"); c.appendChild(d);
+  itens.length ? hbars(d, itens, it => fmt1.format(it.v) + "%") : d.appendChild(el("div","empty","Sem dados suficientes ainda."));
+  return c;
+}
+const pctDe = (arr) => { const t = arr.reduce((a,x) => a + x.v, 0) || 1; return arr.map(x => ({...x, v: x.v / t * 100})); };
+function kitMaior(genero){ const g = genero.slice().sort((a,b) => b.v - a.v)[0]; return g ? fmt1.format(g.v) + "% " + g.label.toLowerCase() : ""; }
+function kitIdadeFrase(idade){
+  // a faixa dupla vizinha com mais gente: "62% têm de 18 a 34 anos"
+  let b = null; for (let i = 0; i + 1 < idade.length; i++){ const v = idade[i].v + idade[i+1].v; if (!b || v > b.v) b = {v, a:idade[i].label, z:idade[i+1].label}; }
+  if (!b) return idade[0] ? fmt1.format(idade[0].v) + "% têm " + idade[0].label + " anos" : "";
+  const de = (String(b.a).match(/\d+/) || [""])[0], ate = /mais/.test(b.z) ? "mais" : (String(b.z).match(/(\d+)\D*$/) || ["",""])[1];
+  return fmt1.format(b.v) + "% têm " + (ate === "mais" ? de + " anos ou mais" : "de " + de + " a " + ate + " anos");
+}
+function kitMapa(cids, ests, unidade, nomeUF){
+  const c = el("div"); c.appendChild(el("h3","","Onde estão no Brasil"));
+  const m = el("div","kit-mapa"); c.appendChild(m);
+  desenharMapaBR(m, cids, ests, unidade);
+  const top = pctDe(ests.map(e => ({label:nomeUF(e.uf), v:e.v}))).slice(0,5);
+  const d = el("div"); c.appendChild(d); if (top.length) hbars(d, top, it => fmt1.format(it.v) + "%");
+  return c;
+}
+const nomeUF = (uf) => { const u = (typeof BR_MAPA !== "undefined" ? BR_MAPA.ufs : []).find(x => x.uf === uf); return u ? u.nome : uf; };
+function kitYoutube(Y, dias){
+  const s = el("section","kit-rede"); s.innerHTML = "<h2>" + ICON_YT + "YouTube</h2>";
+  if (!Y.canal){ s.appendChild(el("p","msg-erro", Y.erro ? errCopy(Y.erro) : "Não deu para ler o canal agora.")); return s; }
+  const tot = Y.diarias.reduce((a,d) => ({v:a.v + n(d.views), m:a.m + n(d.estimatedMinutesWatched), g:a.g + n(d.subscribersGained) - n(d.subscribersLost)}), {v:0, m:0, g:0});
+  const pub = Y.lista.filter(v => v.visibilidade !== "private" && v.visibilidade !== "unlisted" && !v.agendado_para).slice(0,10);
+  const media = pub.length ? pub.reduce((a,v) => a + n(v.views), 0) / pub.length : null;
+  const num = el("div","kit-num");
+  const tile = (valor, rot) => { const d = el("div"); d.append(el("b","",valor), el("span","",rot)); num.appendChild(d); };
+  tile(compacto(Y.canal.inscritos), "inscritos");
+  tile(compacto(tot.v), "views nos últimos " + dias + " dias");
+  tile(compacto(tot.m / 60), "horas assistidas em " + dias + " dias");
+  if (media != null) tile(compacto(media), "views por vídeo (média dos " + pub.length + " últimos)");
+  if (tot.g > 0) tile("+" + compacto(tot.g), "inscritos novos em " + dias + " dias");
+  s.appendChild(num);
+  const P = Y.publico;
+  const gen = pctDe(asArr(P.genero).map(r => ({label: GENDER_NAMES[r.gender] || r.gender, v: n(r.viewerPercentage)})).filter(x => x.v > 0));
+  const idade = pctDe(asArr(P.idade).map(r => ({label: AGE_NAMES[r.ageGroup] || r.ageGroup, v: n(r.viewerPercentage)})).filter(x => x.v > 0));
+  const regiao = new Intl.DisplayNames(["pt-BR"], {type:"region"});
+  const paises = pctDe(asArr(P.paises).map(r => { let nm = r.country; try { nm = regiao.of(r.country) || nm; } catch(e){} return {label:nm, v:n(r.views)}; }).filter(x => x.v > 0)).slice(0,4);
+  const aparelhos = pctDe(asArr(P.dispositivos).map(r => ({label: DEVICE_NAMES[r.deviceType] || r.deviceType, v:n(r.views)})).filter(x => x.v > 0)).slice(0,4);
+  const g2 = el("div","kit-2");
+  const esq = el("div"); esq.append(kitBarras("Gênero", gen, kitMaior(gen)), kitBarras("Idade", idade, kitIdadeFrase(idade)));
+  const cids = asArr(P.cidades).filter(c => n(c.views) > 0), ests = asArr(P.estados_pelas_cidades);
+  const pa = kitBarras("Países", paises, paises[0] ? fmt1.format(paises[0].v) + "% das views vêm de " + (paises[0].label === "Brasil" ? "brasileiros" : paises[0].label) : ""), ap = kitBarras("Onde assistem", aparelhos, "");
+  if (ests.length){
+    g2.append(esq, kitMapa(cids.map(c => ({nome:c.city, uf:c.uf, lat:c.lat, lon:c.lon, v:n(c.views)})), ests.map(e => ({uf:e.uf, v:n(e.views), cidades:e.cidades})), "views", nomeUF));
+    const g3 = el("div","kit-2"); g3.append(pa, ap); s.append(g2, g3);
+  } else { const dir = el("div"); dir.append(pa, ap); g2.append(esq, dir); s.appendChild(g2); }
+  const top = Y.videos.filter(v => safeId(v.video)).slice(0,3);
+  if (top.length){
+    const d = el("div","kit-dest"); d.appendChild(el("h3","","Vídeos em destaque nos últimos " + dias + " dias")); const ol = el("ol");
+    for (const v of top){
+      const li = el("li"), im = document.createElement("img"); im.alt = ""; im.referrerPolicy = "no-referrer"; im.onerror = () => im.removeAttribute("src"); im.src = "https://i.ytimg.com/vi/" + safeId(v.video) + "/mqdefault.jpg";
+      const a = el("a","", v.titulo || v.video); a.href = "https://youtu.be/" + safeId(v.video); a.target = "_blank"; a.rel = "noopener";
+      li.append(im, a, el("small","", fmt.format(n(v.views)) + " views · " + fmt1.format(n(v.averageViewPercentage)) + "% assistido")); ol.appendChild(li);
+    }
+    d.appendChild(ol); s.appendChild(d);
+  }
+  return s;
+}
+function kitInstagram(I, dias){
+  const s = el("section","kit-rede"); s.innerHTML = "<h2>" + ICON_IG + "Instagram</h2>";
+  if (I.erro && !I.perfil.username && I.perfil.followers_count == null){ s.appendChild(el("p","msg-erro", errCopy(I.erro))); return s; }
+  const t = (I.met && I.met.totais) || {}, seg = n(I.perfil.followers_count);
+  const posts = I.posts.filter(p => p.tipo !== "story");
+  const inter = (p) => p.interacoes != null ? n(p.interacoes) : n(p.curtidas) + n(p.comentarios) + n(p.salvamentos) + n(p.compartilhamentos);
+  const eng = posts.length && seg ? posts.reduce((a,p) => a + inter(p), 0) / posts.length / seg * 100 : null;
+  const alcMed = posts.filter(p => p.alcance != null); const alc = alcMed.length ? alcMed.reduce((a,p) => a + n(p.alcance), 0) / alcMed.length : null;
+  const num = el("div","kit-num");
+  const tile = (valor, rot) => { const d = el("div"); d.append(el("b","",valor), el("span","",rot)); num.appendChild(d); };
+  tile(compacto(seg), "seguidores" + (I.perfil.username ? " · @" + I.perfil.username : ""));
+  if (t.reach != null) tile(compacto(t.reach), "contas alcançadas em " + dias + " dias");
+  if (t.views != null) tile(compacto(t.views), "visualizações em " + dias + " dias");
+  if (alc != null) tile(compacto(alc), "alcance médio por post");
+  if (eng != null) tile(fmt1.format(eng) + "%", "engajamento por post");
+  s.appendChild(num);
+  const lista = (k) => asArr(I.publico[k]).map(r => ({...r, v:n(r.contas)})).filter(r => r.v > 0);
+  const gen = pctDe(lista("gender").map(r => ({label: IG_GENERO[r.valor] || r.valor, v:r.v})));
+  const idade = pctDe(lista("age").sort((a,b) => String(a.valor).localeCompare(String(b.valor))).map(r => ({label:String(r.valor).replace("-", " a ").replace("+", " ou mais"), v:r.v})));
+  const g2 = el("div","kit-2");
+  const esq = el("div"); esq.append(kitBarras("Gênero dos seguidores", gen, kitMaior(gen)), kitBarras("Idade dos seguidores", idade, kitIdadeFrase(idade)));
+  const cids = lista("city"); const porUF = {};
+  cids.forEach(c => { if (!c.uf) return; const e = porUF[c.uf] = porUF[c.uf] || {uf:c.uf, v:0, cidades:0}; e.v += c.v; e.cidades++; });
+  const ests = Object.values(porUF).sort((a,b) => b.v - a.v);
+  const dir = ests.length ? kitMapa(cids.map(c => ({nome:c.cidade || c.valor, uf:c.uf, lat:c.lat, lon:c.lon, v:c.v})), ests, "contas", nomeUF) : el("div");
+  g2.append(esq, dir); s.appendChild(g2);
+  const top = posts.filter(p => p.alcance != null).sort((a,b) => n(b.alcance) - n(a.alcance)).slice(0,3);
+  if (top.length){
+    const d = el("div","kit-dest"); d.appendChild(el("h3","","Posts que mais alcançaram")); const ol = el("ol","ig");
+    for (const p of top){
+      const li = el("li"), im = igMini(p.miniatura); im.onerror = () => im.removeAttribute("src"); li.appendChild(im);
+      const a = el("a","", (p.legenda || IG_TIPO[p.tipo] || "Post").split("\n")[0].slice(0,90)); if (typeof p.link === "string" && p.link.startsWith("https://")){ a.href = p.link; a.target = "_blank"; a.rel = "noopener"; }
+      li.append(a, el("small","", (IG_TIPO[p.tipo] || p.tipo) + " · " + fmt.format(n(p.alcance)) + " contas alcançadas · " + fmt.format(n(p.curtidas)) + " curtidas")); ol.appendChild(li);
+    }
+    d.appendChild(ol); s.appendChild(d);
+  }
+  return s;
+}
+function kitRender(){
+  const f = $("kitFolha"); f.textContent = "";
+  const D = KIT.dados;
+  if (!D){ f.appendChild(el("div","empty","Juntando os números do " + (kitYtOk() && igInfo().conectado ? "canal e do Instagram" : kitYtOk() ? "canal" : "Instagram") + "…")); return; }
+  const querYt = D.yt && $("kitYt").checked, querIg = D.ig && $("kitIg").checked;
+  const nome = (D.yt && D.yt.canal && D.yt.canal.canal) || (D.ig && (D.ig.perfil.name || D.ig.perfil.username)) || "Seu canal";
+  const topo = el("div","kit-topo");
+  const foto = D.ig && D.ig.perfil.profile_picture_url;
+  if (typeof foto === "string" && foto.startsWith("https://")){ const im = document.createElement("img"); im.className = "kit-foto"; im.alt = ""; im.referrerPolicy = "no-referrer"; im.src = foto; topo.appendChild(im); }
+  else topo.appendChild(el("div","kit-foto", nome.trim().charAt(0).toUpperCase()));
+  const tt = el("div"); tt.appendChild(el("span","eyebrow","Mídia kit"));
+  tt.appendChild(el("h1","",nome));
+  const redes = []; if (querYt) redes.push("YouTube"); if (querIg) redes.push("Instagram" + (D.ig.perfil.username ? " @" + D.ig.perfil.username : ""));
+  tt.appendChild(el("div","kit-redes", redes.join(" · ")));
+  topo.appendChild(tt); f.appendChild(topo);
+  f.appendChild(kitEditavel("kit-sobre", "bc.kit.sobre", "Clique aqui e escreva em 2 ou 3 linhas sobre o que é o canal e para quem ele fala (some do PDF se ficar vazio)."));
+  if (querYt) f.appendChild(kitYoutube(D.yt, D.dias));
+  if (querIg) f.appendChild(kitInstagram(D.ig, D.dias));
+  if (!querYt && !querIg) f.appendChild(el("div","empty","Marque pelo menos uma rede lá em cima."));
+  const rod = el("div","kit-rodape");
+  rod.appendChild(kitEditavel("kit-contato", "bc.kit.contato", "Clique e coloque seu contato comercial: e-mail, WhatsApp…"));
+  rod.appendChild(el("span","explain","Números oficiais do YouTube Analytics e da Meta, atualizados em " + new Date().toLocaleDateString("pt-BR") + "."));
+  f.appendChild(rod);
+}
+function abrirKit(){
+  if (!kitYtOk() && !igInfo().conectado){ toast("Conecte o YouTube ou o Instagram primeiro."); return; }
+  $("kitIg").parentElement.hidden = !igInfo().conectado; $("kitYt").parentElement.hidden = !kitYtOk();
+  $("kitDias").value = store.get("bc.kit.dias", "30");
+  $("kitBox").hidden = false; document.body.classList.add("kit-aberto");
+  kitBuscar(); setTimeout(() => $("kitFechar").focus(), 30);
+}
+function fecharKit(){ $("kitBox").hidden = true; document.body.classList.remove("kit-aberto"); $("kitBtn").focus(); }
+$("kitBtn").onclick = abrirKit;
+$("kitFechar").onclick = fecharKit;
+$("kitDias").onchange = () => { store.set("bc.kit.dias", $("kitDias").value); kitBuscar(); };
+$("kitYt").onchange = $("kitIg").onchange = kitRender;
+let kitTema = null;
+$("kitPdf").onclick = () => { if (!KIT.dados) { toast("Espere os números carregarem."); return; } window.print(); };
+// O PDF sai sempre no tema claro, com o nome do canal como nome do arquivo
+window.addEventListener("beforeprint", () => { if ($("kitBox").hidden) return; const a = document.documentElement; kitTema = [a.dataset.theme || "", document.title]; a.dataset.theme = "light"; const h = $("kitFolha").querySelector("h1"); document.title = "Mídia kit - " + (h ? h.textContent : ""); });
+window.addEventListener("afterprint", () => { if (!kitTema) return; const a = document.documentElement; if (kitTema[0]) a.dataset.theme = kitTema[0]; else delete a.dataset.theme; document.title = kitTema[1]; kitTema = null; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("kitBox").hidden && !(e.target && e.target.isContentEditable)) fecharKit(); });
 buildCtas();
 render();
 api("/api/eu").then(start, () => showLogin());
