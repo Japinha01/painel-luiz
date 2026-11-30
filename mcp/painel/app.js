@@ -26,6 +26,7 @@ const DAYS = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
 const S = {
   mode: store.get("bc.mode","simples"),
   tab: store.get("bc.tab","geral"),
+  plat: store.get("bc.plat","yt") === "ig" ? "ig" : "yt",  // painel do YouTube ou do Instagram
   per: store.get("bc.per", store.get("bc.days","28")) || "28",
   ini: store.get("bc.ini",""), fimC: store.get("bc.fim",""), criado: store.get("bc.criado",""),
   days: 28,
@@ -127,24 +128,37 @@ let rq = 0;
 function scheduleRender(){ if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); }
 function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 
+// Filtro de formato no topo: cada painel tem o seu
+const FORMATOS = {
+  yt: [["","Todos os formatos"],["shorts","Shorts"],["longos","Vídeos longos"],["lives","Ao vivo"]],
+  ig: [["","Todos os formatos"],["feed","Feed (fotos e carrosséis)"],["reels","Reels"],["stories","Stories"]],
+};
+const fmtAtual = () => { const v = store.get("bc.fmt." + S.plat, ""); return FORMATOS[S.plat].some(o => o[0] === v) ? v : ""; };
+function montarFormato(){
+  const sel = $("formato"); sel.textContent = "";
+  for (const [v, t] of FORMATOS[S.plat]){ const o = el("option", "", t); o.value = v; sel.appendChild(o); }
+  sel.value = fmtAtual();
+  sel.classList.toggle("filtrando", !!sel.value);
+}
 function inputs(){
   const p = periodo(), r = {inicio:p.inicio, fim:p.fim};
+  const ft = store.get("bc.fmt.yt", ""), rf = ft ? {...r, tipo:ft} : r;
   return {
     canal:["canal_resumo", {}],
     videos:["listar_videos", {limite:50}],
-    diarias:["metricas_diarias", r],
-    porVideo:["metricas_por_video", {...r, limite:50}],
-    melhores:["melhores_videos", {...r, top:20}],
+    diarias:["metricas_diarias", rf],
+    porVideo:["metricas_por_video", {...rf, limite:50}],
+    melhores:["melhores_videos", {...rf, top:20}],
     tipos:["shorts_vs_longos", r],
-    fontes:["fontes_de_trafego", r],
+    fontes:["fontes_de_trafego", rf],
     dia:["melhor_dia_para_postar", {limite:60}],
-    comp: S.per === "tudo" ? null : ["comparar_periodos", r],
-    publico:["perfil_do_publico", r],
+    comp: S.per === "tudo" ? null : ["comparar_periodos", rf],
+    publico:["perfil_do_publico", rf],
   };
 }
 let loadGen = 0;
 function loadAll(fresh){
-  if (fresh && S.tab.startsWith("ig_")) igLoad(true);
+  if (fresh && S.plat === "ig"){ IG.at = null; igLoad(true); }
   // "Todo o período" começa na data de criação do canal: busca ela antes, se ainda não souber
   if (S.per === "tudo" && !S.criado){
     const gen0 = ++loadGen;
@@ -177,18 +191,24 @@ function loadAll(fresh){
 }
 
 // ---------- abas ----------
-const SECOES = [
+const SECOES_YT = [
   {id:"numeros", label:"Números", abas:[["geral","Visão geral"],["videos","Vídeos",1],["audiencia","Audiência",1],["retencao","Retenção",1]]},
   {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["gerenciar","Meus vídeos"],["agendar","Agendados"],["upload","Enviar vídeo"]]},
   {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"],["atividade","Atividade"]]},
-  {id:"instagram", label:"Instagram", abas:[["ig_geral","Visão geral"],["ig_posts","Posts"],["ig_publico","Público"],["ig_coment","Comentários"]]},
   {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
 ];
+const SECOES_IG = [
+  {id:"numeros", label:"Números", abas:[["ig_geral","Visão geral"],["ig_posts","Posts",1],["ig_publico","Público",1]]},
+  {id:"conversas", label:"Conversas", abas:[["ig_coment","Comentários"],["recados","Recados"],["atividade","Atividade"]]},
+  {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
+];
+const secoes = () => S.plat === "ig" ? SECOES_IG : SECOES_YT;
+const INICIO = {yt:"geral", ig:"ig_geral"};
 const abasVisiveis = (sec) => sec.abas.filter(a => !a[2] || S.mode === "detalhado");
-const secaoDa = (tab) => SECOES.find(s => s.abas.some(a => a[0] === tab)) || SECOES[0];
+const secaoDa = (tab) => secoes().find(s => s.abas.some(a => a[0] === tab)) || secoes()[0];
 const ultimaAba = {};
 function irPara(id){
-  S.tab = id; store.set("bc.tab", id); ultimaAba[secaoDa(id).id] = id;
+  S.tab = id; store.set("bc.tab", id); store.set("bc.tab." + S.plat, id); ultimaAba[S.plat + secaoDa(id).id] = id;
   renderTabs(); render();
   if (id === "comentarios" && typeof loadComentarios === "function") loadComentarios(false);
   if (id === "atividade" && typeof loadAtividade === "function") loadAtividade();
@@ -200,14 +220,14 @@ function botaoAba(label, ativo, comPonto, onclick){
   b.onclick = onclick; return b;
 }
 function renderTabs(){
-  if (!SECOES.some(s => abasVisiveis(s).some(a => a[0] === S.tab))) S.tab = "geral";
+  if (!secoes().some(s => abasVisiveis(s).some(a => a[0] === S.tab))) S.tab = INICIO[S.plat];
   const atual = secaoDa(S.tab);
   const nav = $("tabs"); nav.textContent = "";
-  for (const sec of SECOES){
+  for (const sec of secoes()){
     const ponto = sec.id === "conversas" && rcUnread && S.tab !== "recados";
     nav.appendChild(botaoAba(sec.label, sec === atual, ponto, () => {
       const vis = abasVisiveis(sec);
-      irPara(vis.some(a => a[0] === ultimaAba[sec.id]) ? ultimaAba[sec.id] : vis[0][0]);
+      irPara(vis.some(a => a[0] === ultimaAba[S.plat + sec.id]) ? ultimaAba[S.plat + sec.id] : vis[0][0]);
     }));
   }
   const sub = $("subtabs"); sub.textContent = "";
@@ -223,6 +243,8 @@ function renderTabs(){
     if (x < sub.scrollLeft || x + ativo.offsetWidth > sub.scrollLeft + sub.clientWidth) sub.scrollLeft = Math.max(0, x - 8);
   }
   document.querySelectorAll("section[data-tab]").forEach(s => { s.hidden = s.dataset.tab !== S.tab; });
+  document.querySelectorAll("#plat button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.plat === S.plat)));
+  document.documentElement.dataset.plat = S.plat;
   $("modeSimple").setAttribute("aria-pressed", String(S.mode === "simples"));
   $("modeDetail").setAttribute("aria-pressed", String(S.mode === "detalhado"));
   $("simpleSummary").hidden = S.mode !== "simples";
@@ -350,6 +372,11 @@ function pctGood(v){ return v.short ? (v.pct >= 60 ? "ok" : v.pct >= 40 ? "warn"
 
 // ---------- render ----------
 function setUpdated(){
+  if (S.plat === "ig"){
+    const t = IG.at ? new Date(IG.at) : null;
+    $("updated").textContent = t ? "Dados de " + t.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : (igInfo().conectado ? "Buscando dados do Instagram…" : "Instagram ainda não conectado.");
+    return;
+  }
   const ats = KEYS.map(k => S.data[k].at).filter(Boolean);
   const loading = KEYS.some(k => S.data[k].status === "loading");
   if (!ats.length){ $("updated").textContent = loading ? "Buscando dados do YouTube…" : "Sem dados carregados."; return; }
@@ -358,6 +385,7 @@ function setUpdated(){
 }
 function renderBanner(){
   const b = $("banner");
+  if (S.plat === "ig"){ b.hidden = true; return; }
   if (euInfo && euInfo.google && !euInfo.google.conectado && euInfo.google.pode_conectar){ b.hidden = true; return; }  // o aviso "Conecte o canal" já explica
   if (S.fromSnap){
     b.hidden = false; b.className = "banner";
@@ -397,7 +425,7 @@ function delta(cur, prev){
 
 function renderGeral(){
   const canal = S.data.canal.rows && !Array.isArray(S.data.canal.rows) ? S.data.canal.rows : null;
-  if (canal) $("channelLine").textContent = "YouTube · " + (canal.canal || "canal");
+  if (canal && S.plat === "yt") $("channelLine").textContent = "YouTube · " + (canal.canal || "canal");
   const comp = S.data.comp.rows && !Array.isArray(S.data.comp.rows) ? S.data.comp.rows : null;
   const diarias = asArr(S.data.diarias.rows);
   const tot = diarias.reduce((a,d) => ({v:a.v+n(d.views), m:a.m+n(d.estimatedMinutesWatched), g:a.g+n(d.subscribersGained), l:a.l+n(d.subscribersLost), c:a.c+n(d.likes), s:a.s+n(d.shares)}), {v:0,m:0,g:0,l:0,c:0,s:0});
@@ -801,10 +829,20 @@ function estilo(level){
     ? "Responda de forma SIMPLES, para quem não é técnico: no máximo 8 linhas ou 5 tópicos curtos, sem jargão (se usar um termo como retenção ou gancho, explique em poucas palavras) e termine com UMA ação concreta para esta semana."
     : "Faça uma ANÁLISE COMPLETA: títulos curtos, tópicos, números do canal justificando cada ponto, padrões entre vídeos (tema, duração, título, tipo) e um plano priorizado no fim.";
 }
+function igSnapshot(){
+  const r = IG.resumo && !Array.isArray(IG.resumo) ? IG.resumo : {};
+  return JSON.stringify({conta:{usuario:r.username, nome:r.name, seguidores:r.followers_count, posts:r.media_count, bio:r.biography},
+    periodo: (({inicio, fim, rotulo}) => ({inicio, fim, rotulo}))(periodo()), metricas: IG.metricas || null,
+    posts: asArr(IG.posts).map(p => ({tipo:p.tipo, publicado:p.publicado, legenda:(p.legenda||"").slice(0,150), alcance:p.alcance, visualizacoes:p.visualizacoes, curtidas:p.curtidas, comentarios:p.comentarios, salvamentos:p.salvamentos, compartilhamentos:p.compartilhamentos, seguiram:p.seguiram, tempo_medio_s:p.tempo_medio_s})),
+    publico: IG.publico || null});
+}
 function promptConector(q, level){
+  if (S.plat === "ig") return "Use o conector Youtube MCP (ferramentas ig_*) para olhar a conta do Instagram" + (igInfo().usuario ? " @" + igInfo().usuario : "") + " (período: " + periodo().rotulo + ", de " + periodo().inicio + " a " + periodo().fim + "). Responda em português.\n\n" + q + "\n\n" + estilo(level) + " Quando sugerir posts novos, dê a legenda pronta, o formato (reel, carrossel ou foto) e a primeira frase ou imagem que prende.";
   return "Use o conector Youtube MCP para olhar o canal (período: " + periodo().rotulo + ", de " + periodo().inicio + " a " + periodo().fim + "; e a curva de retenção dos vídeos que precisar). " + canalTexto() + " Responda em português.\n\n" + q + "\n\n" + estilo(level) + " Quando sugerir vídeos novos, dê o título pronto e a primeira frase (o gancho).";
 }
 function promptComDados(q, level){
+  if (S.plat === "ig") return "Você é consultor de crescimento no Instagram. Responda em português.\n" + estilo(level) +
+    "\nUse só os números abaixo; não invente métricas. 'alcance' = contas diferentes que viram; 'visualizacoes' contam repetições.\n\nDADOS DA CONTA (JSON, " + periodo().rotulo + "):\n" + igSnapshot() + "\n\nPERGUNTA: " + q;
   return "Você é consultor de crescimento de canais do YouTube. " + canalTexto() + " Responda em português.\n" + estilo(level) +
     "\nUse só os números abaixo; não invente métricas. Impressões e CTR de miniatura não estão disponíveis. 'pct_assistida' é a % média do vídeo assistida; 'nota' vai de 0 a 100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views).\n\nDADOS DO CANAL (JSON, " + periodo().rotulo + "):\n" + snapshot() + "\n\nPERGUNTA: " + q;
 }
@@ -836,13 +874,23 @@ const SUGGEST = [
   "Explique meus números como se eu nunca tivesse visto o YouTube Studio",
   "Por que tenho views mas quase não ganho inscritos?",
 ];
+const SUGGEST_IG = [
+  "Quais posts foram melhor e o que eles têm em comum?",
+  "Me dê 5 ideias de reels parecidos com os que mais alcançaram, com legenda pronta",
+  "Por que meus posts alcançam gente mas quase ninguém salva ou compartilha?",
+  "Qual o melhor formato para mim: reel, carrossel ou foto?",
+  "Explique meus números do Instagram como se eu nunca tivesse visto o painel profissional",
+  "Como ganhar mais seguidores com o que já funciona?",
+];
 const PLANO = "Monte um plano de conteúdo para as próximas 2 semanas: (1) os 3 padrões que explicam os melhores vídeos; (2) 5 ideias de vídeos novos próximos aos melhores, cada uma com título pronto, gancho dos primeiros 3 segundos e formato (Short ou longo); (3) o que mudar nos vídeos que perderam o público no começo; (4) melhor dia e frequência sugerida.";
 function buildCtas(){
   const lvl = () => S.ans;
   const box = $("suggest"); box.textContent = "";
-  for (const s of SUGGEST){ const r = el("div","qrow"); r.append(el("span", null, s), ctaButtons(() => s, lvl)); box.appendChild(r); }
+  $("chatTitulo").textContent = S.plat === "ig" ? "Pergunte ao Claude sobre o Instagram" : "Pergunte ao Claude sobre o canal";
+  $("askCta").textContent = "";
+  for (const s of (S.plat === "ig" ? SUGGEST_IG : SUGGEST)){ const r = el("div","qrow"); r.append(el("span", null, s), ctaButtons(() => s, lvl)); box.appendChild(r); }
   $("askCta").append(ctaButtons(() => { const q = $("ask").value.trim(); if (!q) toast("Escreva a pergunta primeiro."); return q; }, lvl));
-  $("planCta").append(ctaButtons(() => PLANO, () => S.mode === "detalhado" ? "detalhado" : "simples"));
+  if (!$("planCta").childElementCount) $("planCta").append(ctaButtons(() => PLANO, () => S.mode === "detalhado" ? "detalhado" : "simples"));
 }
 
 // ---------- ANTES DE POSTAR (teste) ----------
@@ -1816,6 +1864,19 @@ function renderAtividade(){
 }
 
 // ---------- eventos ----------
+function trocarPlataforma(pl){
+  if (pl === S.plat) return;
+  S.plat = pl; store.set("bc.plat", pl);
+  const volta = store.get("bc.tab." + pl, INICIO[pl]);
+  buildCtas(); renderGoogle(); marcaPlataforma(); montarFormato();
+  irPara(secoes().some(s => abasVisiveis(s).some(a => a[0] === volta)) ? volta : INICIO[pl]);
+  window.scrollTo({top:0});
+}
+document.querySelectorAll("#plat button").forEach(b => { b.onclick = () => trocarPlataforma(b.dataset.plat); });
+function marcaPlataforma(){
+  if (S.plat === "ig"){ const i = igInfo(); $("channelLine").textContent = "Instagram · " + (i.usuario ? "@" + i.usuario : i.conectado ? "conta conectada" : "não conectado"); }
+  else { const c = S.data.canal.rows && !Array.isArray(S.data.canal.rows) ? S.data.canal.rows : null; $("channelLine").textContent = "YouTube · " + (c ? c.canal || "canal" : "carregando canal…"); }
+}
 $("modeSimple").onclick = () => { S.mode = "simples"; store.set("bc.mode","simples"); render(); };
 $("modeDetail").onclick = () => { S.mode = "detalhado"; store.set("bc.mode","detalhado"); render(); };
 if (!PER_OK.includes(S.per)) S.per = "28";
@@ -1825,6 +1886,11 @@ function mostrarPersonalizado(){
   const p = periodo(); $("perIni").value = S.ini || p.inicio; $("perFim").value = S.fimC || p.fim;
   $("perIni").max = $("perFim").max = dateStr(new Date(Date.now() - 86400000));
 }
+$("formato").onchange = (e) => {
+  store.set("bc.fmt." + S.plat, e.target.value); e.target.classList.toggle("filtrando", !!e.target.value);
+  if (S.plat === "yt"){ retCache = {}; retSel = null; loadAll(false); } else render();
+};
+montarFormato();
 function trocarPeriodo(){ periodo(); retCache = {}; retSel = null; loadAll(false); }
 $("period").onchange = (e) => {
   if (e.target.value === "custom"){ mostrarPersonalizado(); return; } // espera escolher as datas e clicar em Aplicar
@@ -1892,6 +1958,25 @@ function renderTeste(){
     document.createTextNode("Conte o que está achando: "));
   const b = el("button", "btn sm", "Dar opinião"); b.type = "button"; b.onclick = abrirOpiniao; box.appendChild(b);
 }
+// ---------- aparência (tema, cor, texto, espaçamento): guardada no navegador ----------
+const APAR = {tema:["bc.tema","theme","auto"], cor:["bc.cor","cor",""], fonte:["bc.fonte","fonte",""], dens:["bc.dens","dens",""]};
+function aplicarAparencia(){
+  const raiz = document.documentElement;
+  for (const [op, [chave, attr, padrao]] of Object.entries(APAR)){
+    const v = store.get(chave, padrao);
+    if (!v || v === "auto") delete raiz.dataset[attr]; else raiz.dataset[attr] = v;
+    document.querySelectorAll('#aparBox [data-op="' + op + '"] button').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === (v || padrao))));
+  }
+}
+document.querySelectorAll("#aparBox [data-op] button").forEach(b => {
+  b.onclick = () => { const [chave] = APAR[b.parentElement.dataset.op]; store.set(chave, b.dataset.v); aplicarAparencia(); scheduleRender(); };
+});
+$("aparBtn").onclick = () => { aplicarAparencia(); $("aparBox").hidden = false; setTimeout(() => $("aparFechar").focus(), 30); };
+$("aparFechar").onclick = () => { $("aparBox").hidden = true; $("aparBtn").focus(); };
+$("aparBox").addEventListener("click", (e) => { if (e.target.id === "aparBox") $("aparBox").hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("aparBox").hidden) $("aparBox").hidden = true; });
+$("aparPadrao").onclick = () => { for (const [chave, , padrao] of Object.values(APAR)) store.set(chave, padrao); aplicarAparencia(); scheduleRender(); };
+aplicarAparencia();
 function abrirOpiniao(){ $("opNota").value = ""; $("opTexto").value = ""; $("opMsg").textContent = ""; $("opiniaoBox").hidden = false; setTimeout(() => $("opNota").focus(), 50); }
 $("opiniaoBtn").onclick = abrirOpiniao;
 $("fimOpiniao").onclick = abrirOpiniao;
@@ -1908,7 +1993,7 @@ $("opiniaoForm").addEventListener("submit", async (e) => {
 });
 function renderGoogle(){
   const g = euInfo && euInfo.google; if (!g) return;
-  $("conectarBox").hidden = !!g.conectado || !g.pode_conectar;
+  $("conectarBox").hidden = !!g.conectado || !g.pode_conectar || S.plat === "ig";
   $("gReconectar").hidden = !g.pode_conectar;
   let t;
   if (!g.conectado) t = "Nenhum canal conectado ainda.";
@@ -1959,7 +2044,7 @@ function marcarWho(){
   $("who").title = euInfo.senha_propria ? "Trocar minha senha" : "Criar uma senha só sua";
 }
 function start(me){
-  euInfo = me; marcarWho(); renderGoogle(); renderTeste();
+  euInfo = me; marcarWho(); renderGoogle(); renderTeste(); marcaPlataforma();
   aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
   if (me.teste && me.teste.acabou) return;  // teste terminou: não busca dados
   if (started){ loadAll(false); return; }
@@ -1970,7 +2055,7 @@ function start(me){
 }
 // ---------- Instagram (API oficial da Meta) ----------
 const IG_TABS = ["ig_geral","ig_posts","ig_publico","ig_coment"];
-const IG = {resumo:null, metricas:null, posts:null, publico:null, coment:null, err:{}, carregando:{}, chave:{}};
+const IG = {resumo:null, metricas:null, posts:null, publico:null, coment:null, err:{}, carregando:{}, chave:{}, at:null};
 let igQuem = store.get("ig.quem","seguidores"), igPer = store.get("ig.per","this_month"), igFiltro = "todos", igDelArm = null, igRespAberta = null;
 const IG_TIPO = {reel:"Reel", carrossel:"Carrossel", foto:"Foto", "vídeo":"Vídeo", story:"Story", post:"Post"};
 const IG_GENERO = {F:"Mulheres", M:"Homens", U:"Não informado"};
@@ -1980,13 +2065,13 @@ function igCarregar(qual, ferramenta, args, fresco){
   if (!fresco && IG.chave[qual] === chave && (IG[qual] || IG.carregando[qual])) return;
   IG.chave[qual] = chave; IG.carregando[qual] = true; IG.err[qual] = null;
   const qs = new URLSearchParams(Object.entries(args || {}).map(([a,b]) => [a, String(b)])); if (fresco) qs.set("fresco","1");
-  api("/api/dados/" + ferramenta + "?" + qs).then(j => { if (IG.chave[qual] !== chave) return; IG[qual] = j.dados; IG.carregando[qual] = false; scheduleRender(); },
+  api("/api/dados/" + ferramenta + "?" + qs).then(j => { if (IG.chave[qual] !== chave) return; IG[qual] = j.dados; IG.at = Math.min(IG.at || Infinity, j.em || Date.now()); IG.carregando[qual] = false; scheduleRender(); },
     e => { if (IG.chave[qual] !== chave) return; IG.err[qual] = e; IG.carregando[qual] = false; scheduleRender(); });
 }
 function igLoad(fresco){
   if (!igInfo().conectado) return;
   const p = periodo();
-  if (S.tab === "ig_geral"){ igCarregar("resumo","ig_resumo",{},fresco); igCarregar("metricas","ig_metricas",{inicio:p.inicio, fim:p.fim},fresco); igCarregar("posts","ig_posts",{limite:30},fresco); }
+  if (S.tab === "ig_geral"){ igCarregar("resumo","ig_resumo",{},fresco); igCarregar("metricas","ig_metricas",Object.assign({inicio:p.inicio, fim:p.fim}, fmtAtual() ? {tipo:fmtAtual()} : {}),fresco); igCarregar("posts","ig_posts",{limite:30},fresco); }
   if (S.tab === "ig_posts") igCarregar("posts","ig_posts",{limite:30},fresco);
   if (S.tab === "ig_publico") igCarregar("publico","ig_publico",{quem:igQuem, periodo:igPer},fresco);
   if (S.tab === "ig_coment") igCarregar("coment","ig_comentarios",{limite:150},fresco);
@@ -2007,7 +2092,7 @@ function igConectarCard(box){
   $("igSalvar").onclick = async () => {
     const t = $("igToken").value.trim(); if (!t){ $("igMsg").textContent = "Cole o token primeiro."; return; }
     $("igSalvar").disabled = true; $("igMsg").textContent = "Conferindo com a Meta…";
-    try{ const j = await api("/api/instagram/token", {method:"POST", json:{token:t, conta_id:$("igContaId").value.trim()}}); euInfo.instagram = j.instagram; toast("Instagram conectado: @" + (j.instagram.usuario || "")); igLoad(true); render(); }
+    try{ const j = await api("/api/instagram/token", {method:"POST", json:{token:t, conta_id:$("igContaId").value.trim()}}); euInfo.instagram = j.instagram; toast("Instagram conectado: @" + (j.instagram.usuario || "")); marcaPlataforma(); igLoad(true); render(); }
     catch(e){ $("igMsg").textContent = errCopy(e); }
     finally{ const b = $("igSalvar"); if (b) b.disabled = false; }
   };
@@ -2015,7 +2100,7 @@ function igConectarCard(box){
 function igLinhaConta(){
   const i = igInfo();
   const d = el("div","row ig-conta");
-  const t = el("span","explain", "Conectado como @" + (i.usuario || "?") + (i.autor ? " por " + i.autor : "") + (i.api === "fb" ? (i.vence ? " · o token vence em " + i.vence : " · token sem vencimento") : (i.vence ? " · o acesso renova sozinho (vence " + i.vence + " se ninguém abrir o painel)" : "")));
+  const t = el("span","explain", "Conectado" + (i.usuario ? " como @" + i.usuario : "") + (i.autor ? " por " + i.autor : "") + (i.api === "fb" ? (i.vence ? " · o token vence em " + i.vence : " · token sem vencimento") : (i.vence ? " · o acesso renova sozinho (vence " + i.vence + " se ninguém abrir o painel)" : "")));
   const b = el("button","btn sm","Desconectar"); b.type = "button";
   b.onclick = async () => {
     if (b.dataset.arm !== "1"){ b.dataset.arm = "1"; b.textContent = "Desconectar mesmo?"; setTimeout(() => { b.dataset.arm = ""; b.textContent = "Desconectar"; }, 4000); return; }
@@ -2024,6 +2109,11 @@ function igLinhaConta(){
   };
   d.append(t, b); return d;
 }
+function igPostsFiltrados(){
+  const f = S.plat === "ig" ? fmtAtual() : "";
+  return asArr(IG.posts).filter(p => !f || (f === "reels" ? p.tipo === "reel" : f === "feed" ? ["foto","carrossel","vídeo","post"].includes(p.tipo) : p.tipo === "story"));
+}
+const igSemStories = () => fmtAtual() === "stories" ? "Stories somem depois de 24 h e não entram na lista de posts; os totais acima já mostram só stories." : null;
 function igData(iso){ return iso ? new Date(iso).toLocaleDateString("pt-BR", {day:"2-digit", month:"2-digit", year:"2-digit"}) : "—"; }
 const igNum = (v) => v == null ? "—" : fmt.format(n(v));
 function igRenderGeral(box){
@@ -2043,13 +2133,13 @@ function igRenderGeral(box){
   if (t.profile_links_taps != null) k.append(kpi("Toques em links", igNum(t.profile_links_taps), "da bio e botões do perfil"));
   box.appendChild(k);
   const dias = asArr(m.por_dia);
-  const c = el("div","card"); c.innerHTML = '<div class="row"><h2>Alcance por dia</h2><span class="explain">Contas diferentes que viram algo seu no dia</span></div><div class="chart"></div>';
+  const c = el("div","card"); c.innerHTML = '<div class="row"><h2>Alcance por dia</h2><span class="explain">Contas diferentes que viram algo seu no dia' + (fmtAtual() ? " · todos os formatos (a Meta não separa por dia)" : "") + '</span></div><div class="chart"></div>';
   box.appendChild(c);
   barChart(c.querySelector(".chart"), dias.map(d => d.dia), [{name:"alcance", values: dias.map(d => n(d.alcance))}], {h:190, xfmt: shortDate, label:"Alcance"});
-  const ps = asArr(IG.posts).filter(p => p.alcance != null).sort((a,b) => n(b.alcance) - n(a.alcance)).slice(0,5);
+  const ps = igPostsFiltrados().filter(p => p.alcance != null).sort((a,b) => n(b.alcance) - n(a.alcance)).slice(0,5);
   const c2 = el("div","card"); c2.innerHTML = '<div class="row"><h2>Posts que mais alcançaram</h2><span class="explain">Entre os 30 mais recentes</span></div>';
   if (!IG.posts) c2.appendChild(el("div","empty","Carregando posts…"));
-  else if (!ps.length) c2.appendChild(el("div","empty","Nenhum post com métricas ainda."));
+  else if (!ps.length) c2.appendChild(el("div","empty", igSemStories() || "Nenhum post com métricas ainda."));
   else { const l = el("div","ig-top"); ps.forEach(p => l.appendChild(igPostLinha(p))); c2.appendChild(l); }
   box.appendChild(c2);
 }
@@ -2067,7 +2157,8 @@ function igRenderPosts(box){
   if (igEstado(box, "posts")) return;
   box.textContent = "";
   const cols = [["publicado","Data"],["tipo","Tipo"],["legenda","Post"],["alcance","Alcance"],["visualizacoes","Visualiz."],["curtidas","Curtidas"],["comentarios","Coment."],["salvamentos","Salvos"],["compartilhamentos","Compart."],["seguiram","Seguiram"],["tempo_medio_s","Tempo"]];
-  const lista = asArr(IG.posts).slice().sort((a,b) => { const x = a[igSort], y = b[igSort]; return (typeof x === "string" || typeof y === "string" ? String(x||"").localeCompare(String(y||"")) : n(x) - n(y)) * igDir; });
+  if (!igPostsFiltrados().length){ box.innerHTML = '<div class="card"><div class="empty"></div></div>'; box.querySelector(".empty").textContent = igSemStories() || "Nenhum post desse formato entre os 30 mais recentes."; return; }
+  const lista = igPostsFiltrados().slice().sort((a,b) => { const x = a[igSort], y = b[igSort]; return (typeof x === "string" || typeof y === "string" ? String(x||"").localeCompare(String(y||"")) : n(x) - n(y)) * igDir; });
   const w = el("div","tablewrap"); const tb = el("table","ig-tab"); const th = el("thead"); const tr = el("tr");
   for (const [k, rot] of cols){ const h = el("th", k === "legenda" ? "ig-th-post" : k === "tipo" || k === "publicado" ? "ig-esq" : "num", rot + (igSort === k ? (igDir < 0 ? " ↓" : " ↑") : "")); h.style.cursor = "pointer"; h.onclick = () => { if (igSort === k) igDir = -igDir; else { igSort = k; igDir = -1; } render(); }; tr.appendChild(h); }
   th.appendChild(tr); tb.appendChild(th); const body = el("tbody");
@@ -2188,7 +2279,7 @@ function renderInstagram(){
   if (!r) return;
   const msg = {ok:"Instagram conectado!", cancelado:"Conexão com o Instagram cancelada.", erro:"Não deu para conectar o Instagram. Tente de novo ou cole o token."}[r];
   history.replaceState(null, "", location.pathname);
-  if (r === "ok"){ S.tab = "ig_geral"; store.set("bc.tab", "ig_geral"); }
+  if (r === "ok"){ S.plat = "ig"; store.set("bc.plat", "ig"); S.tab = "ig_geral"; store.set("bc.tab", "ig_geral"); }
   if (msg) setTimeout(() => toast(msg), 300);
 })();
 buildCtas();

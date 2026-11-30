@@ -7,6 +7,11 @@
 <title>Central Ultra</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<script>
+try{var a=document.documentElement,g=function(k){return localStorage.getItem(k)};
+ if(g("bc.tema")==="light"||g("bc.tema")==="dark")a.dataset.theme=g("bc.tema");
+ if(g("bc.cor"))a.dataset.cor=g("bc.cor"); if(g("bc.fonte"))a.dataset.fonte=g("bc.fonte"); if(g("bc.dens"))a.dataset.dens=g("bc.dens");}catch(e){}
+</script>
 <style>
 /* Layout: livro-razão do canal — cabeçalho com saldo, abas como fichas, conteúdo em colunas que viram uma só no celular */
 :root{
@@ -25,6 +30,43 @@
   --bg:#0e1513; --panel:#16201d; --ink:#e4ece8; --muted:#94a69e; --line:#26332f;
   --accent:#3fc496; --accent-soft:#173b30; --amber:#e6a23c; --amber-soft:#3a2c14;
   --bad:#ef7d74; --bad-soft:#3d1c1a; --chart2:#7aa6e6; color-scheme:dark}
+/* Aparência escolhida por quem usa (Aparência no topo): cor de destaque, tamanho do texto e densidade */
+:root[data-cor="azul"]{--accent:#2563c9;--accent-soft:#dde8fb}
+@media (prefers-color-scheme: dark){:root[data-cor="azul"]:not([data-theme="light"]){--accent:#6fa3f0;--accent-soft:#16253d}}
+:root[data-cor="azul"][data-theme="dark"]{--accent:#6fa3f0;--accent-soft:#16253d}
+:root[data-cor="roxo"]{--accent:#7a4fc4;--accent-soft:#ebe2fa}
+@media (prefers-color-scheme: dark){:root[data-cor="roxo"]:not([data-theme="light"]){--accent:#b394ef;--accent-soft:#2a2140}}
+:root[data-cor="roxo"][data-theme="dark"]{--accent:#b394ef;--accent-soft:#2a2140}
+:root[data-cor="laranja"]{--accent:#c25a12;--accent-soft:#fbe6d6}
+@media (prefers-color-scheme: dark){:root[data-cor="laranja"]:not([data-theme="light"]){--accent:#f0995a;--accent-soft:#3d2616}}
+:root[data-cor="laranja"][data-theme="dark"]{--accent:#f0995a;--accent-soft:#3d2616}
+:root[data-cor="rosa"]{--accent:#c2387a;--accent-soft:#f9dfeb}
+@media (prefers-color-scheme: dark){:root[data-cor="rosa"]:not([data-theme="light"]){--accent:#ef86b6;--accent-soft:#3d1a2b}}
+:root[data-cor="rosa"][data-theme="dark"]{--accent:#ef86b6;--accent-soft:#3d1a2b}
+:root[data-cor="grafite"]{--accent:#3f4a55;--accent-soft:#e3e7eb}
+@media (prefers-color-scheme: dark){:root[data-cor="grafite"]:not([data-theme="light"]){--accent:#b8c4cf;--accent-soft:#262d33}}
+:root[data-cor="grafite"][data-theme="dark"]{--accent:#b8c4cf;--accent-soft:#262d33}
+:root[data-fonte="p"] body{font-size:14px}
+:root[data-fonte="g"] body{font-size:17px}
+:root[data-dens="c"] .wrap{gap:12px}
+:root[data-dens="c"] .card{padding:11px 12px;gap:7px}
+:root[data-dens="c"] .grid{gap:10px}
+:root[data-dens="c"] th,:root[data-dens="c"] td{padding:5px 8px}
+#formato.filtrando{border-color:var(--accent);color:var(--accent);font-weight:600}
+.plat{align-self:flex-start}
+.plat button{display:inline-flex;align-items:center;gap:7px;font-weight:600}
+.plat svg{width:17px;height:17px;fill:currentColor;stroke:currentColor;flex:none}
+.plat svg rect[fill="none"],.plat svg circle[fill="none"]{fill:none}
+.plat button[data-plat="yt"] svg rect{stroke:none}
+.plat button[data-plat="yt"] svg .furo{fill:var(--panel);stroke:none}
+.plat button[data-plat="yt"][aria-pressed="true"] svg .furo{fill:var(--accent)}
+.plat button[data-plat="ig"] svg circle:not([fill]){stroke:none}
+#aparBox{position:fixed;inset:0;z-index:40;background:color-mix(in srgb,var(--bg) 70%,transparent);display:flex;align-items:flex-start;justify-content:flex-end;padding:72px 16px 16px}
+#aparBox .card{width:min(360px,100%);box-shadow:0 12px 40px rgba(0,0,0,.25)}
+.apar-op{display:flex;flex-direction:column;gap:6px}
+.cores{display:flex;flex-wrap:wrap;gap:8px}
+.cores button{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}
+.cores button[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 2px var(--panel) inset}
 body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.5}
 .wrap{max-width:1120px;margin:0 auto;padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:18px}
 h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;letter-spacing:-.01em}
@@ -357,6 +399,29 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   </form>
 </div>
 
+<div id="aparBox" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="aparTit">
+    <div class="row"><h2 id="aparTit">Aparência</h2><button class="btn sm" type="button" id="aparFechar">Fechar</button></div>
+    <div class="apar-op"><span class="eyebrow">Tema</span>
+      <div class="seg" role="group" aria-label="Tema" data-op="tema"><button type="button" data-v="auto">Automático</button><button type="button" data-v="light">Claro</button><button type="button" data-v="dark">Escuro</button></div></div>
+    <div class="apar-op"><span class="eyebrow">Cor de destaque</span>
+      <div class="cores" role="group" aria-label="Cor de destaque" data-op="cor">
+        <button type="button" data-v="" title="Verde" aria-label="Verde" style="background:#1f9d74"></button>
+        <button type="button" data-v="azul" title="Azul" aria-label="Azul" style="background:#3b7fe0"></button>
+        <button type="button" data-v="roxo" title="Roxo" aria-label="Roxo" style="background:#9467dc"></button>
+        <button type="button" data-v="laranja" title="Laranja" aria-label="Laranja" style="background:#dd7a35"></button>
+        <button type="button" data-v="rosa" title="Rosa" aria-label="Rosa" style="background:#d9599a"></button>
+        <button type="button" data-v="grafite" title="Grafite" aria-label="Grafite" style="background:#6b7785"></button>
+      </div></div>
+    <div class="apar-op"><span class="eyebrow">Tamanho do texto</span>
+      <div class="seg" role="group" aria-label="Tamanho do texto" data-op="fonte"><button type="button" data-v="p">Pequeno</button><button type="button" data-v="">Normal</button><button type="button" data-v="g">Grande</button></div></div>
+    <div class="apar-op"><span class="eyebrow">Espaçamento</span>
+      <div class="seg" role="group" aria-label="Espaçamento" data-op="dens"><button type="button" data-v="">Confortável</button><button type="button" data-v="c">Compacto</button></div></div>
+    <p class="explain">Fica salvo só neste navegador; cada pessoa escolhe o seu.</p>
+    <div class="row" style="justify-content:flex-start"><button class="btn sm" type="button" id="aparPadrao">Voltar ao padrão</button></div>
+  </div>
+</div>
+
 <div id="opiniaoBox" hidden>
   <form class="card" id="opiniaoForm">
     <span class="eyebrow">Sua opinião</span>
@@ -403,12 +468,14 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
         <option value="tudo">Todo o período</option>
         <option value="custom">Personalizado…</option>
       </select>
+      <select id="formato" aria-label="Formato"></select>
       <span class="per-custom" id="periodCustom" hidden>
         <input type="date" id="perIni" aria-label="Data inicial"> a <input type="date" id="perFim" aria-label="Data final">
         <button class="btn" id="perOk" type="button">Aplicar</button>
       </span>
       <button class="btn" id="refresh">Atualizar</button>
       <button class="who" id="who" type="button" title="Minha senha"></button>
+      <button class="btn" id="aparBtn" type="button" aria-haspopup="dialog">Aparência</button>
       <button class="btn" id="opiniaoBtn" type="button">Dar opinião</button>
       <button class="btn" id="sair">Sair</button>
     </div>
@@ -421,6 +488,10 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   </div>
   <div id="banner" class="banner" hidden></div>
 
+  <div class="seg plat" id="plat" role="group" aria-label="Painel">
+    <button type="button" data-plat="yt" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" class="furo"/></svg>YouTube</button>
+    <button type="button" data-plat="ig" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke-width="2.2"/><circle cx="12" cy="12" r="4" fill="none" stroke-width="2.2"/><circle cx="17.3" cy="6.7" r="1.3"/></svg>Instagram</button>
+  </div>
   <nav class="tabs" id="tabs" role="tablist"></nav>
   <nav class="subtabs" id="subtabs" role="tablist" aria-label="Abas da seção"></nav>
 
@@ -640,7 +711,7 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   <!-- PERGUNTE AO CLAUDE -->
   <section id="tab-chat" data-tab="chat" class="grid" hidden>
     <div class="card">
-      <div class="row"><h2>Pergunte ao Claude sobre o canal</h2>
+      <div class="row"><h2 id="chatTitulo">Pergunte ao Claude sobre o canal</h2>
         <div class="seg" role="group" aria-label="Tipo de resposta">
           <button id="ansSimple" aria-pressed="true">Resposta simples</button>
           <button id="ansDetail" aria-pressed="false">Análise completa</button>

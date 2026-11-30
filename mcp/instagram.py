@@ -349,9 +349,40 @@ TOTAIS = ["views", "reach", "accounts_engaged", "total_interactions", "likes", "
           "profile_links_taps"]
 
 
-def metricas_conta(inicio: str | None = None, fim: str | None = None) -> dict:
-    """Totais do período + alcance e seguidores por dia. A Meta aceita no máximo 30 dias por pedido: soma janelas."""
+FORMATOS = {"feed": "FEED", "reels": "REELS", "stories": "STORY"}
+POR_FORMATO = ["views", "reach", "total_interactions", "likes", "comments", "saves", "shares"]  # aceitam breakdown=media_product_type
+
+
+def _metricas_formato(i: dt.date, f: dt.date, tipo: str) -> dict:
+    alvo, tot = FORMATOS[tipo], {}
+    for a, b in _janelas(i, f):
+        for grupo in (POR_FORMATO, *[[m] for m in POR_FORMATO]):  # se o grupo falhar, tenta uma métrica por vez
+            try:
+                dados = get("me/insights", {"metric": ",".join(grupo), "period": "day", "metric_type": "total_value",
+                                            "breakdown": "media_product_type", "since": _ts(a), "until": _ts(b, fim=True)}).get("data", [])
+            except ToolError as e:
+                if "venceu" in str(e) or "Falta permissão" in str(e):
+                    raise
+                if len(grupo) > 1:
+                    continue
+                dados = []
+            for m in dados:
+                for br in (m.get("total_value") or {}).get("breakdowns", []) or []:
+                    for r in br.get("results", []):
+                        if alvo in (r.get("dimension_values") or []):
+                            tot[m["name"]] = tot.get(m["name"], 0) + (r.get("value") or 0)
+                tot.setdefault(m["name"], tot.get(m["name"], 0))
+            if len(grupo) > 1:
+                break
+    return tot
+
+
+def metricas_conta(inicio: str | None = None, fim: str | None = None, tipo: str | None = None) -> dict:
+    """Totais do período + alcance e seguidores por dia. A Meta aceita no máximo 30 dias por pedido: soma janelas.
+    tipo (feed, reels, stories) filtra os totais que a Meta separa por formato; o alcance por dia é sempre da conta toda."""
     i, f = periodo(inicio, fim)
+    if tipo and tipo not in FORMATOS:
+        raise ToolError("tipo deve ser feed, reels ou stories.")
     janelas = list(_janelas(i, f))
     tot: dict = {}
     seguiu = deixou = 0
@@ -399,7 +430,9 @@ def metricas_conta(inicio: str | None = None, fim: str | None = None) -> dict:
                     if dia:
                         dia = (dt.date.fromisoformat(dia) - dt.timedelta(days=1)).isoformat()  # end_time é o fim do dia
                         por_dia.setdefault(dia, {"dia": dia})[{"reach": "alcance", "follower_count": "novos_seguidores"}[metrica]] = v.get("value", 0)
-    return {"periodo": {"de": i.isoformat(), "ate": f.isoformat()}, "totais": tot,
+    if tipo:
+        tot = _metricas_formato(i, f, tipo)
+    return {"periodo": {"de": i.isoformat(), "ate": f.isoformat()}, "totais": tot, "tipo": tipo,
             "alcance_somado_de_janelas": len(janelas) > 1,
             "por_dia": [por_dia[k] for k in sorted(por_dia) if i.isoformat() <= k <= f.isoformat()]}
 

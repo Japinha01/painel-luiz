@@ -209,26 +209,40 @@ def comentarios_recentes(limite: int = 50, video_id: str | None = None) -> list[
     return sorted(out, key=lambda c: c.get("publicado") or "", reverse=True)
 
 
-@mcp.tool(description="Métricas do canal dia a dia: views, minutos assistidos, duração média, inscritos ganhos e perdidos, curtidas e compartilhamentos. Padrão: últimos 28 dias.")
-def metricas_diarias(inicio: str | None = None, fim: str | None = None) -> list[dict]:
+TIPOS = {"shorts": "shorts", "longos": "videoOnDemand", "lives": "liveStream"}
+TIPO_DESC = " tipo: shorts, longos ou lives filtra só esse formato (vazio = todos)."
+
+
+def _ft(filtros: str | None, tipo: str | None) -> str | None:
+    """Junta o filtro de formato (Shorts, longos, lives) a outros filtros da Analytics API."""
+    if not tipo:
+        return filtros
+    if tipo not in TIPOS:
+        raise ToolError("tipo deve ser shorts, longos ou lives.")
+    f = f"creatorContentType=={TIPOS[tipo]}"
+    return f"{filtros};{f}" if filtros else f
+
+
+@mcp.tool(description="Métricas do canal dia a dia: views, minutos assistidos, duração média, inscritos ganhos e perdidos, curtidas e compartilhamentos. Padrão: últimos 28 dias." + TIPO_DESC)
+def metricas_diarias(inicio: str | None = None, fim: str | None = None, tipo: str | None = None) -> list[dict]:
     i, f = _periodo(inicio, fim)
     return yt().relatorio(i, f, "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost,likes,shares",
-                          dimensoes="day", ordenar="day")
+                          dimensoes="day", ordenar="day", filtros=_ft(None, tipo))
 
 
-@mcp.tool(description="Métricas por vídeo no período (views, minutos, duração média, % média assistida, inscritos, curtidas, comentários, compartilhamentos), com título. Padrão: últimos 28 dias.")
-def metricas_por_video(inicio: str | None = None, fim: str | None = None, limite: int = 50) -> list[dict]:
+@mcp.tool(description="Métricas por vídeo no período (views, minutos, duração média, % média assistida, inscritos, curtidas, comentários, compartilhamentos), com título. Padrão: últimos 28 dias." + TIPO_DESC)
+def metricas_por_video(inicio: str | None = None, fim: str | None = None, limite: int = 50, tipo: str | None = None) -> list[dict]:
     i, f = _periodo(inicio, fim)
     linhas = yt().relatorio(i, f, "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,likes,comments,shares",
-                            dimensoes="video", ordenar="-views", limite=max(1, min(limite, 200)))
+                            dimensoes="video", ordenar="-views", limite=max(1, min(limite, 200)), filtros=_ft(None, tipo))
     info = _titulos([l["video"] for l in linhas])
     return [{**info.get(l["video"], {}), **l} for l in linhas]
 
 
-@mcp.tool(description="Ranking dos melhores vídeos do período por uma nota 0–100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views). Padrão: últimos 90 dias.")
-def melhores_videos(inicio: str | None = None, fim: str | None = None, top: int = 10) -> list[dict]:
+@mcp.tool(description="Ranking dos melhores vídeos do período por uma nota 0–100 (35% views, 30% % assistida, 20% inscritos por mil views, 15% compartilhamentos por mil views). Padrão: últimos 90 dias." + TIPO_DESC)
+def melhores_videos(inicio: str | None = None, fim: str | None = None, top: int = 10, tipo: str | None = None) -> list[dict]:
     i, f = _periodo(inicio, fim, dias=90)
-    vs = metricas_por_video(i, f, limite=200)
+    vs = metricas_por_video(i, f, limite=200, tipo=tipo)
     for v in vs:
         mil = (v["views"] or 0) / 1000 or 1
         v["inscritos_por_mil"] = round(v["subscribersGained"] / mil, 2)
@@ -258,20 +272,20 @@ def curva_retencao(video_id: str, inicio: str | None = None, fim: str | None = N
     return {"video": video_id, "pontos": pts, "maior_queda": queda}
 
 
-@mcp.tool(description="De onde vieram as views (feed de Shorts, busca, sugeridos, externo...). Com video_id, só daquele vídeo. Padrão: últimos 28 dias.")
-def fontes_de_trafego(inicio: str | None = None, fim: str | None = None, video_id: str | None = None) -> list[dict]:
+@mcp.tool(description="De onde vieram as views (feed de Shorts, busca, sugeridos, externo...). Com video_id, só daquele vídeo. Padrão: últimos 28 dias." + TIPO_DESC)
+def fontes_de_trafego(inicio: str | None = None, fim: str | None = None, video_id: str | None = None, tipo: str | None = None) -> list[dict]:
     i, f = _periodo(inicio, fim)
     return yt().relatorio(i, f, "views,estimatedMinutesWatched", dimensoes="insightTrafficSourceType",
-                          filtros=f"video=={video_id}" if video_id else None, ordenar="-views")
+                          filtros=_ft(f"video=={video_id}" if video_id else None, tipo), ordenar="-views")
 
 
 @mcp.tool(description="Perfil do público no período: idade e gênero (% dos espectadores com login), países, cidades, aparelhos, "
                       "sistemas, onde o vídeo foi assistido (feed de Shorts, página do vídeo...), termos buscados no YouTube que "
                       "levaram ao canal e sites externos. Com video_id, só daquele vídeo. Cidades vêm com estado (UF) e coordenadas, e há a soma por estado "
-                      "feita a partir das cidades. Idade, gênero e cidades só aparecem quando o YouTube tem público suficiente. Padrão: últimos 28 dias.")
-def perfil_do_publico(inicio: str | None = None, fim: str | None = None, video_id: str | None = None) -> dict:
+                      "feita a partir das cidades. Idade, gênero e cidades só aparecem quando o YouTube tem público suficiente. Padrão: últimos 28 dias." + TIPO_DESC)
+def perfil_do_publico(inicio: str | None = None, fim: str | None = None, video_id: str | None = None, tipo: str | None = None) -> dict:
     i, f = _periodo(inicio, fim)
-    filtro = f"video=={video_id}" if video_id else None
+    filtro = _ft(f"video=={video_id}" if video_id else None, tipo)
 
     def rel(met, dim, filtros=filtro, ordenar=None, limite=None):
         try:
@@ -309,8 +323,8 @@ def shorts_vs_longos(inicio: str | None = None, fim: str | None = None) -> list[
                           dimensoes="creatorContentType")
 
 
-@mcp.tool(description="Compara um período com o anterior de mesmo tamanho: views, minutos, inscritos líquidos, com variação %. Padrão: últimos 28 dias vs 28 anteriores. Ou passe inicio e fim (AAAA-MM-DD) para comparar esse intervalo com o de mesmo tamanho logo antes.")
-def comparar_periodos(dias: int = 28, inicio: str | None = None, fim: str | None = None) -> dict:
+@mcp.tool(description="Compara um período com o anterior de mesmo tamanho: views, minutos, inscritos líquidos, com variação %. Padrão: últimos 28 dias vs 28 anteriores. Ou passe inicio e fim (AAAA-MM-DD) para comparar esse intervalo com o de mesmo tamanho logo antes." + TIPO_DESC)
+def comparar_periodos(dias: int = 28, inicio: str | None = None, fim: str | None = None, tipo: str | None = None) -> dict:
     if inicio and fim:
         i, f = (dt.date.fromisoformat(x) for x in _periodo(inicio, fim))
         dias = (f - i).days + 1
@@ -322,7 +336,7 @@ def comparar_periodos(dias: int = 28, inicio: str | None = None, fim: str | None
     met = "views,estimatedMinutesWatched,subscribersGained,subscribersLost"
 
     def tot(a, b):
-        r = yt().relatorio(a.isoformat(), b.isoformat(), met)
+        r = yt().relatorio(a.isoformat(), b.isoformat(), met, filtros=_ft(None, tipo))
         r = r[0] if r else {}
         return {"views": r.get("views", 0), "minutos": r.get("estimatedMinutesWatched", 0),
                 "inscritos_liquidos": r.get("subscribersGained", 0) - r.get("subscribersLost", 0)}
@@ -756,9 +770,9 @@ def ig_posts(limite: int = 20) -> list[dict]:
 
 @mcp.tool(description="Instagram: métricas da conta no período (visualizações, alcance, contas engajadas, interações, curtidas, "
                       "comentários, salvamentos, compartilhamentos, seguiu/deixou de seguir, toques em links) e alcance por dia. "
-                      "Padrão: últimos 28 dias. A Meta guarda até ~2 anos.")
-def ig_metricas(inicio: str | None = None, fim: str | None = None) -> dict:
-    return ig.metricas_conta(inicio, fim)
+                      "Padrão: últimos 28 dias. A Meta guarda até ~2 anos. tipo: feed, reels ou stories filtra os totais por formato.")
+def ig_metricas(inicio: str | None = None, fim: str | None = None, tipo: str | None = None) -> dict:
+    return ig.metricas_conta(inicio, fim, tipo or None)
 
 
 @mcp.tool(description="Instagram: público por idade, gênero, cidade (com estado) e país. quem: seguidores, engajados ou alcancados; "
