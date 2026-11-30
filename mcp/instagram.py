@@ -257,18 +257,45 @@ def trocar_codigo(codigo: str, volta: str, autor: str) -> dict:
         # código -> token curto do usuário -> token longo (60 dias) -> token da Página (não vence) ligada ao Instagram
         r = _get_bruto(f"{GRAPH_FB}/oauth/access_token", {"client_id": app["id"], "client_secret": app["segredo"],
                                                           "redirect_uri": volta, "code": codigo})
-        curto = r["access_token"]
+        curto, expira = r["access_token"], time.time() + int(r.get("expires_in") or 3600)
+        longo = curto
         try:
-            longo = _get_bruto(f"{GRAPH_FB}/oauth/access_token", {"grant_type": "fb_exchange_token", "client_id": app["id"],
-                                                                  "client_secret": app["segredo"], "fb_exchange_token": curto})["access_token"]
+            t = _get_bruto(f"{GRAPH_FB}/oauth/access_token", {"grant_type": "fb_exchange_token", "client_id": app["id"],
+                                                               "client_secret": app["segredo"], "fb_exchange_token": curto})
+            longo, expira = t["access_token"], time.time() + int(t.get("expires_in") or 5184000)
         except (ToolError, KeyError):
-            longo = curto
-        pgs = _paginas_com_instagram(longo)
+            pass
+        # 1) Páginas com Instagram (token da Página não vence)
+        try:
+            pgs = _paginas_com_instagram(longo)
+        except ToolError:
+            pgs = []
+        # 2) O que a pessoa marcou na tela da Meta (Páginas e contas do Instagram escolhidas)
+        escopos = []
         if not pgs:
-            raise ToolError("Não achei nenhuma conta do Instagram. A conta precisa ser profissional e estar ligada a uma Página do Facebook, "
-                            "e na tela da Meta é preciso marcar essa Página e essa conta.")
-        pg = pgs[0]
-        return salvar_token(pg["access_token"], autor, "site", conta_id=str(pg["instagram_business_account"]["id"]))
+            try:
+                escopos = _get_bruto(f"{GRAPH_FB}/debug_token", {"input_token": longo, "access_token": f"{app['id']}|{app['segredo']}"}
+                                     ).get("data", {}).get("granular_scopes", [])
+            except ToolError:
+                pass
+            ids_pg = {t for e in escopos if e.get("scope", "").startswith("pages_") for t in e.get("target_ids") or []}
+            for pid in list(ids_pg)[:20]:
+                try:
+                    pg = _get_bruto(f"{GRAPH_FB}/{pid}", {"fields": "name,access_token,instagram_business_account{id,username}", "access_token": longo})
+                except ToolError:
+                    continue
+                if (pg.get("instagram_business_account") or {}).get("id") and pg.get("access_token"):
+                    pgs.append(pg)
+        if pgs:
+            pg = pgs[0]
+            return salvar_token(pg["access_token"], autor, "site", conta_id=str(pg["instagram_business_account"]["id"]))
+        # 3) Conta do Instagram escolhida direto (sem Página): usa o token do usuário (vale 60 dias)
+        ids_ig = [t for e in escopos if e.get("scope", "").startswith("instagram_") for t in e.get("target_ids") or []]
+        if ids_ig:
+            return salvar_token(longo, autor, "site", expira_em=expira, conta_id=str(ids_ig[0]))
+        marcados = ", ".join(sorted({e.get("scope", "") for e in escopos})) or "nenhuma"
+        raise ToolError("Não achei nenhuma conta do Instagram. A conta precisa ser profissional e, na tela da Meta, é preciso marcar "
+                        f"a conta do Instagram (e a Página do Facebook ligada a ela). Permissões que vieram: {marcados}.")
     r = _abrir_ig(urllib.request.Request("https://api.instagram.com/oauth/access_token", method="POST", data=urllib.parse.urlencode({
         "client_id": app["id"], "client_secret": app["segredo"], "grant_type": "authorization_code",
         "redirect_uri": volta, "code": codigo}).encode()))
