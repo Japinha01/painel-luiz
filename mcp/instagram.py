@@ -16,7 +16,8 @@ from pathlib import Path
 from comum import ToolError, _abrir
 
 VERSAO = os.environ.get("IG_VERSAO", "v23.0")
-GRAPH = os.environ.get("IG_GRAPH", f"https://graph.instagram.com/{VERSAO}")  # IG_GRAPH só para testes
+GRAPH = os.environ.get("IG_GRAPH", f"https://graph.instagram.com/{VERSAO}")  # token "IG..." (login do Instagram)
+GRAPH_FB = os.environ.get("IG_GRAPH_FB", f"https://graph.facebook.com/{VERSAO}")  # token "EAA..." (login unificado / Facebook)
 ESCOPOS = "instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_insights"
 ARQ = Path(os.environ.get("PAINEL_DADOS", Path(__file__).parent / "dados")) / "conta_instagram.json"
 FUSO_BR = dt.timezone(dt.timedelta(hours=-3))
@@ -61,7 +62,7 @@ def _token() -> str:
     agora = time.time()
     # renova uma vez por dia; a Meta exige token com mais de 24 h e ainda válido
     ultimo = max(c.get("renovado_em", c.get("criado_em", 0)), _falhou_renovar.get(c["token"], 0))
-    if agora - ultimo > 86400 and c.get("expira_em", agora + 1) > agora:
+    if c.get("api") != "fb" and agora - ultimo > 86400 and c.get("expira_em", agora + 1) > agora:
         with _lock:
             try:
                 r = _get_bruto("https://graph.instagram.com/refresh_access_token",
@@ -97,16 +98,40 @@ def _erro_amigavel(e: ToolError) -> ToolError:
     m = str(e)
     if any(x in m for x in ("Error validating access token", "Session has expired", "Invalid OAuth access token", "Cannot parse access token")):
         return ToolError("O acesso ao Instagram venceu ou foi revogado. No site, aba Instagram, conecte de novo.")
-    if "permission" in m.lower() and ("insights" in m.lower() or "comments" in m.lower()):
-        return ToolError("Falta permissão no Instagram (métricas ou comentários). Conecte de novo marcando todas as permissões.")
+    if ("permission" in m.lower() and ("insights" in m.lower() or "comments" in m.lower())) or "(#10)" in m or "(#200)" in m:
+        return ToolError("Falta permissão no app da Meta: instagram_manage_insights (métricas) e instagram_manage_comments (comentários). "
+                         "Adicione em Editar permissões, gere o token de novo e cole no site.")
     return e
+
+
+def _api(token: str) -> str:
+    """Token do login do Instagram começa com IG; o do login unificado (Facebook / usuário do sistema) com EAA."""
+    return "ig" if token.startswith("IG") else "fb"
+
+
+def _base() -> str:
+    c = conta()
+    return GRAPH_FB if (c.get("api") or _api(c.get("token", ""))) == "fb" else GRAPH
+
+
+def _eu() -> str:
+    """No login do Instagram a conta é "me"; no login unificado é o ID da conta do Instagram."""
+    c = conta()
+    if (c.get("api") or _api(c.get("token", ""))) == "fb":
+        if not c.get("user_id"):
+            raise ToolError("Falta o ID da conta do Instagram. No site, aba Instagram, conecte de novo informando o ID.")
+        return str(c["user_id"])
+    return "me"
 
 
 def get(caminho: str, params: dict | None = None) -> dict:
     p = {k: v for k, v in (params or {}).items() if v not in (None, "")}
     p["access_token"] = _token()
+    caminho = caminho.lstrip("/")
+    if caminho == "me" or caminho.startswith("me/"):
+        caminho = _eu() + caminho[2:]
     try:
-        return _get_bruto(f"{GRAPH}/{caminho.lstrip('/')}", p)
+        return _get_bruto(f"{_base()}/{caminho}", p)
     except ToolError as e:
         raise _erro_amigavel(e) from None
 
@@ -115,7 +140,7 @@ def enviar(metodo: str, caminho: str, params: dict | None = None) -> dict:
     p = dict(params or {})
     p["access_token"] = _token()
     dados = urllib.parse.urlencode(p).encode()
-    url = f"{GRAPH}/{caminho.lstrip('/')}"
+    url = f"{_base()}/{caminho.lstrip('/')}"
     if metodo == "DELETE":
         req = urllib.request.Request(f"{url}?{dados.decode()}", method="DELETE")
     else:
@@ -126,13 +151,43 @@ def enviar(metodo: str, caminho: str, params: dict | None = None) -> dict:
         raise _erro_amigavel(e) from None
 
 
-def salvar_token(token: str, autor: str, origem: str, expira_em: float | None = None) -> dict:
+def _achar_conta_fb(token: str) -> str | None:
+    """Login unificado: acha a conta do Instagram ligada às páginas/ativos que o token enxerga."""
+    try:
+        d = _get_bruto(f"{GRAPH_FB}/me/accounts", {"fields": "instagram_business_account{id,username}", "limit": 100, "access_token": token})
+        for pg in d.get("data", []):
+            ig_ = pg.get("instagram_business_account")
+            if ig_ and ig_.get("id"):
+                return ig_["id"]
+    except ToolError:
+        pass
+    return None
+
+
+def salvar_token(token: str, autor: str, origem: str, expira_em: float | None = None, conta_id: str | None = None) -> dict:
     """Confere o token na Meta, troca por um de 60 dias quando dá, e grava. Devolve o perfil."""
     token = token.strip()
     if not token or len(token) > 1000 or any(c.isspace() for c in token):
         raise ToolError("Token inválido.")
-    app = app_meta()
+    conta_id = (conta_id or "").strip()
+    if conta_id and not (conta_id.isdigit() and len(conta_id) <= 30):
+        raise ToolError("O ID da conta do Instagram tem só números (ex.: 17841400000000000).")
     agora = time.time()
+    if _api(token) == "fb":
+        uid = conta_id or _achar_conta_fb(token)
+        if not uid:
+            raise ToolError("Token aceito, mas não achei a conta do Instagram dele. Informe também o ID da conta do Instagram "
+                            "(Meta Business Suite → Configurações → Contas do Instagram).")
+        try:
+            perfil = _get_bruto(f"{GRAPH_FB}/{uid}", {"fields": "id,username,name", "access_token": token})
+        except ToolError as e:
+            raise ToolError(f"A Meta não aceitou esse token para a conta {uid}: {e}") from None
+        _gravar({"token": token, "api": "fb", "user_id": perfil.get("id") or uid, "username": perfil.get("username"),
+                 "nome": perfil.get("name"), "origem": origem, "autor": autor, "criado_em": agora, "renovado_em": agora,
+                 "expira_em": expira_em,  # token de usuário do sistema não vence
+                 "em": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
+        return perfil
+    app = app_meta()
     if expira_em is None and app["segredo"]:
         try:  # token curto (1 h) vira longo (60 dias); se já for longo, a Meta recusa e seguimos com ele
             r = _get_bruto("https://graph.instagram.com/access_token",
@@ -146,7 +201,7 @@ def salvar_token(token: str, autor: str, origem: str, expira_em: float | None = 
         raise ToolError(f"A Meta não aceitou esse token: {e}") from None
     if perfil.get("account_type") not in (None, "BUSINESS", "MEDIA_CREATOR", "CREATOR"):
         raise ToolError("A conta precisa ser profissional (Empresa ou Criador de conteúdo) no app do Instagram.")
-    _gravar({"token": token, "user_id": perfil.get("user_id") or perfil.get("id"), "username": perfil.get("username"),
+    _gravar({"token": token, "api": "ig", "user_id": perfil.get("user_id") or perfil.get("id"), "username": perfil.get("username"),
              "nome": perfil.get("name"), "origem": origem, "autor": autor, "criado_em": agora, "renovado_em": agora,
              "expira_em": expira_em or agora + 5184000,
              "em": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
@@ -164,7 +219,7 @@ def info() -> dict:
     c = conta()
     exp = c.get("expira_em")
     return {"conectado": bool(c.get("token")), "usuario": c.get("username"), "autor": c.get("autor"), "em": c.get("em"),
-            "origem": c.get("origem"), "pode_conectar": bool(app_meta()["id"] and app_meta()["segredo"]),
+            "origem": c.get("origem"), "api": c.get("api") or _api(c.get("token", "")), "pode_conectar": bool(app_meta()["id"] and app_meta()["segredo"]),
             "vence": dt.datetime.fromtimestamp(exp, FUSO_BR).strftime("%d/%m/%Y") if exp else None}
 
 
@@ -205,7 +260,8 @@ def _ts(d: dt.date, fim=False) -> int:
 
 
 def perfil() -> dict:
-    return get("me", {"fields": "user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count,biography,website"})
+    campos = "username,name,profile_picture_url,followers_count,follows_count,media_count,biography,website"
+    return get("me", {"fields": campos if _base() == GRAPH_FB else "user_id,account_type," + campos})
 
 
 CAMPOS_POST = "id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,timestamp,like_count,comments_count"

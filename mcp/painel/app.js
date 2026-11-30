@@ -2000,13 +2000,14 @@ function igConectarCard(box){
   const i = igInfo();
   box.innerHTML = `<div class="card ig-conectar"><h2>Conectar o Instagram</h2>
     <p>Precisa ser uma conta <strong>profissional</strong> (Empresa ou Criador de conteúdo). Os dados vêm da API oficial da Meta.</p>
-    ${i.pode_conectar ? '<p><a class="btn primary" href="/api/instagram/conectar">Conectar com o Instagram</a></p><p class="explain">Ou cole um token gerado no painel de desenvolvedor da Meta:</p>' : '<p class="explain">Cole o token gerado no painel de desenvolvedor da Meta (Instagram → Configuração da API com login do Instagram → Gerar token):</p>'}
-    <div class="row ig-token"><input id="igToken" type="password" autocomplete="off" placeholder="Token de acesso (começa com IG…)" aria-label="Token do Instagram"><button class="btn primary" id="igSalvar" type="button">Salvar token</button></div>
+    ${i.pode_conectar ? '<p><a class="btn primary" href="/api/instagram/conectar">Conectar com o Instagram</a></p><p class="explain">Ou cole um token gerado no painel de desenvolvedor da Meta:</p>' : '<p class="explain">Cole o token gerado no painel de desenvolvedor da Meta (app → Instagram → 2. Gerar tokens de acesso). Serve token que começa com IG ou com EAA.</p>'}
+    <div class="row ig-token"><input id="igToken" type="password" autocomplete="off" placeholder="Token de acesso (IG… ou EAA…)" aria-label="Token do Instagram"></div>
+    <div class="row ig-token"><input id="igContaId" inputmode="numeric" autocomplete="off" placeholder="ID da conta do Instagram (só se o site pedir)" aria-label="ID da conta do Instagram"><button class="btn primary" id="igSalvar" type="button">Salvar token</button></div>
     <p class="explain" id="igMsg"></p></div>`;
   $("igSalvar").onclick = async () => {
     const t = $("igToken").value.trim(); if (!t){ $("igMsg").textContent = "Cole o token primeiro."; return; }
     $("igSalvar").disabled = true; $("igMsg").textContent = "Conferindo com a Meta…";
-    try{ const j = await api("/api/instagram/token", {method:"POST", json:{token:t}}); euInfo.instagram = j.instagram; toast("Instagram conectado: @" + (j.instagram.usuario || "")); igLoad(true); render(); }
+    try{ const j = await api("/api/instagram/token", {method:"POST", json:{token:t, conta_id:$("igContaId").value.trim()}}); euInfo.instagram = j.instagram; toast("Instagram conectado: @" + (j.instagram.usuario || "")); igLoad(true); render(); }
     catch(e){ $("igMsg").textContent = errCopy(e); }
     finally{ const b = $("igSalvar"); if (b) b.disabled = false; }
   };
@@ -2014,7 +2015,7 @@ function igConectarCard(box){
 function igLinhaConta(){
   const i = igInfo();
   const d = el("div","row ig-conta");
-  const t = el("span","explain", "Conectado como @" + (i.usuario || "?") + (i.autor ? " por " + i.autor : "") + (i.vence ? " · o acesso renova sozinho (vence " + i.vence + " se ninguém abrir o painel)" : ""));
+  const t = el("span","explain", "Conectado como @" + (i.usuario || "?") + (i.autor ? " por " + i.autor : "") + (i.api === "fb" ? (i.vence ? " · o token vence em " + i.vence : " · token sem vencimento") : (i.vence ? " · o acesso renova sozinho (vence " + i.vence + " se ninguém abrir o painel)" : "")));
   const b = el("button","btn sm","Desconectar"); b.type = "button";
   b.onclick = async () => {
     if (b.dataset.arm !== "1"){ b.dataset.arm = "1"; b.textContent = "Desconectar mesmo?"; setTimeout(() => { b.dataset.arm = ""; b.textContent = "Desconectar"; }, 4000); return; }

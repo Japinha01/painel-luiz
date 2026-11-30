@@ -877,7 +877,8 @@ class Painel(BaseHTTPRequestHandler):
             return self.redirecionar("/?instagram=ok")
         if metodo == "POST" and resto == ["token"]:
             try:
-                p = ig.salvar_token(txt(self.corpo_json().get("token"), 1000), nome, "colado")
+                d = self.corpo_json()
+                p = ig.salvar_token(txt(d.get("token"), 1000), nome, "colado", conta_id=txt(d.get("conta_id"), 30))
             except ToolError as e:
                 raise ErroHTTP(400, str(e))
             esquecer_tudo()

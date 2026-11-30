@@ -138,6 +138,8 @@ Usa a API oficial da Meta ("Instagram API com login do Instagram"). A conta prec
 4. Volte em **Configuração da API com login do Instagram → Gerar tokens de acesso → Adicionar conta**, entre com a conta e copie o token.
 5. No site: aba **Instagram** → cole o token → **Salvar token**. O site renova o token sozinho (vale 60 dias e é renovado todo dia em que o painel é usado).
 
+**Apps novos da Meta (login unificado):** a tela mostra "API do Instagram (login unificado)" e o token é de **usuário do sistema** (começa com `EAA`, não vence). Em **Editar permissões** deixe marcadas `instagram_basic`, `instagram_manage_comments` e **`instagram_manage_insights`** (sem ela não há métricas); `pages_show_list` e `pages_read_engagement` ajudam o site a achar a conta sozinho. Gere o token em **2. Gerar tokens de acesso** e cole no site. Se o site pedir, informe também o ID da conta do Instagram (Meta Business Suite → Configurações → Contas do Instagram).
+
 Opcional, botão **Conectar com o Instagram** (em vez de colar token): no mesmo lugar, em "Configurar login comercial do Instagram", cadastre a URL de redirecionamento `https://SEU-DOMINIO/api/instagram/volta` e ponha no `.env` do painel `IG_APP_ID=` e `IG_APP_SECRET=` (o "ID do app do Instagram" e a "Chave secreta do app do Instagram" dessa página). Depois `systemctl restart youtube-painel` (ou rode o atualizar).
 
 Em modo de teste só funcionam contas adicionadas como testadoras. Para clientes conectarem a própria conta, o app precisa passar pela análise da Meta (permissões `instagram_business_basic`, `instagram_business_manage_insights`, `instagram_business_manage_comments`).
