@@ -109,8 +109,15 @@ nav.subtabs button[aria-selected="true"]{background:var(--accent-soft);border-co
 .ig-post-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
 .ig-leg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .ig-nums{font-size:.84rem;color:var(--muted)}
-.ig-cel{display:flex;gap:8px;align-items:center;min-width:220px}
-.ig-cel img{width:36px;height:36px;object-fit:cover;border-radius:6px;background:var(--line);flex:none}
+table.ig-tab{min-width:760px}
+table.ig-tab th,table.ig-tab td{padding:6px 8px}
+table.ig-tab th:first-child,table.ig-tab td:first-child{min-width:0;white-space:nowrap}
+table.ig-tab .ig-esq{text-align:left;width:1%}
+table.ig-tab .ig-th-post{text-align:left}
+table.ig-tab .ig-td-post{text-align:left;max-width:340px}
+.ig-cel{display:flex;gap:8px;align-items:center;min-width:0}
+.ig-cel a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ig-cel img{width:30px;height:30px;object-fit:cover;border-radius:6px;background:var(--line);flex:none}
 .ig-coments{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;align-items:start}
 .ig-c{gap:8px}.ig-oculto{opacity:.65}
 .ig-acts{justify-content:flex-start}

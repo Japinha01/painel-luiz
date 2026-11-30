@@ -2066,17 +2066,17 @@ let igSort = "publicado", igDir = -1;
 function igRenderPosts(box){
   if (igEstado(box, "posts")) return;
   box.textContent = "";
-  const cols = [["publicado","Data"],["tipo","Tipo"],["legenda","Post"],["alcance","Alcance"],["visualizacoes","Visualiz."],["curtidas","Curtidas"],["comentarios","Coment."],["salvamentos","Salvos"],["compartilhamentos","Compart."],["seguiram","Seguiram"],["tempo_medio_s","Tempo médio"]];
+  const cols = [["publicado","Data"],["tipo","Tipo"],["legenda","Post"],["alcance","Alcance"],["visualizacoes","Visualiz."],["curtidas","Curtidas"],["comentarios","Coment."],["salvamentos","Salvos"],["compartilhamentos","Compart."],["seguiram","Seguiram"],["tempo_medio_s","Tempo"]];
   const lista = asArr(IG.posts).slice().sort((a,b) => { const x = a[igSort], y = b[igSort]; return (typeof x === "string" || typeof y === "string" ? String(x||"").localeCompare(String(y||"")) : n(x) - n(y)) * igDir; });
-  const w = el("div","tablewrap"); const tb = el("table"); const th = el("thead"); const tr = el("tr");
-  for (const [k, rot] of cols){ const h = el("th", k === "legenda" || k === "tipo" ? "" : "num", rot + (igSort === k ? (igDir < 0 ? " ↓" : " ↑") : "")); h.style.cursor = "pointer"; h.onclick = () => { if (igSort === k) igDir = -igDir; else { igSort = k; igDir = -1; } render(); }; tr.appendChild(h); }
+  const w = el("div","tablewrap"); const tb = el("table","ig-tab"); const th = el("thead"); const tr = el("tr");
+  for (const [k, rot] of cols){ const h = el("th", k === "legenda" ? "ig-th-post" : k === "tipo" || k === "publicado" ? "ig-esq" : "num", rot + (igSort === k ? (igDir < 0 ? " ↓" : " ↑") : "")); h.style.cursor = "pointer"; h.onclick = () => { if (igSort === k) igDir = -igDir; else { igSort = k; igDir = -1; } render(); }; tr.appendChild(h); }
   th.appendChild(tr); tb.appendChild(th); const body = el("tbody");
   for (const p of lista){
     const r = el("tr");
-    r.appendChild(el("td","", igData(p.publicado))); r.appendChild(el("td","", IG_TIPO[p.tipo] || p.tipo));
-    const td = el("td","ig-cel"); td.appendChild(igMini(p.miniatura));
+    r.appendChild(el("td","ig-esq", igData(p.publicado))); r.appendChild(el("td","ig-esq", IG_TIPO[p.tipo] || p.tipo));
+    const td = el("td","ig-td-post"); const cel = el("div","ig-cel"); td.appendChild(cel); cel.appendChild(igMini(p.miniatura));
     const a = el("a","", (p.legenda || "(sem legenda)").split("\n")[0].slice(0,80)); if (typeof p.link === "string" && p.link.startsWith("https://")){ a.href = p.link; a.target = "_blank"; a.rel = "noopener"; }
-    td.appendChild(a); r.appendChild(td);
+    a.title = p.legenda || ""; cel.appendChild(a); r.appendChild(td);
     for (const k of ["alcance","visualizacoes","curtidas","comentarios","salvamentos","compartilhamentos","seguiram"]) r.appendChild(el("td","num", igNum(p[k])));
     r.appendChild(el("td","num", p.tempo_medio_s == null ? "—" : fmt1.format(p.tempo_medio_s) + "s"));
     body.appendChild(r);
