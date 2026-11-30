@@ -16,6 +16,8 @@
 #   bash clientes.sh contato <apelido> "<e-mail ou WhatsApp>"         contato que aparece para o cliente
 #   bash clientes.sh contato-padrao "<e-mail ou WhatsApp>"            contato dos clientes novos e dos que estão sem contato
 #   bash clientes.sh adm-instalar <dominio>                           instala o painel ADM (site para fazer tudo isso)
+#   bash clientes.sh meta-app <app_id> <chave_secreta> [config_id]     liga o botão "Conectar Instagram" em todos os clientes
+#                                                                     (app da Meta; config_id só se o app usar configuração do login)
 #   bash clientes.sh migrar-ultra [apelido]                           passa o painel antigo do Ultra (/opt/youtube-mcp) a ser um cliente
 #                                                                     (padrão: ultra), com cortesia; mesmo site, senha, dados e conector
 #   bash clientes.sh desfazer-migracao [apelido]                      volta o Ultra para o painel antigo (se algo der errado)
@@ -173,6 +175,21 @@ def_env() {  # $1 arquivo, $2 chave, $3 valor (vazio = apaga)
   cat "$tmp" > "$1"; rm -f "$tmp"
 }
 
+# App da Meta (botão "Conectar Instagram"): guardado em $BASE/meta-app.env e copiado para o .env de cada cliente.
+# A volta do login passa pelo ADM (uma URI só no app da Meta), igual ao Google.
+ig_volta() {
+  if [[ -f $BASE/google-volta ]]; then sed 's#/google/volta$#/instagram/volta#' $BASE/google-volta; fi
+}
+aplicar_meta() {  # $1 = arquivo .env de um cliente
+  [[ -f $BASE/meta-app.env ]] || return 0
+  local k v
+  while IFS='=' read -r k v; do
+    [[ -n "$k" ]] && def_env "$1" "$k" "$v"
+  done < $BASE/meta-app.env
+  v=$(ig_volta)
+  [[ -z "$v" ]] || def_env "$1" PAINEL_IG_VOLTA "$v"
+}
+
 aplicar_volta_central() {  # [apelido] põe PAINEL_GOOGLE_VOLTA nos clientes que ainda não têm
   [[ -f $BASE/google-volta ]] || return 0
   local v e ap; v=$(cat $BASE/google-volta)
@@ -236,6 +253,7 @@ PAINEL_TESTE_ATE=$(TZ=America/Sao_Paulo date -d "+$(( ${DIAS_TESTE:-30} - 1 )) d
 PAINEL_CONTATO=$CONTATO
 PAINEL_GOOGLE_VOLTA=$(cat $BASE/google-volta 2>/dev/null || true)
 EOF
+  aplicar_meta "$BASE/$AP/.env"
   umask 022
   chown -R "cl-$AP:cl-$AP" "$BASE/$AP"; chmod 700 "$BASE/$AP"; chmod 600 "$BASE/$AP/.env"
   ligar "$AP"
@@ -397,6 +415,28 @@ google-web)
   printf 'GOOGLE_CLIENT_ID=%s\nGOOGLE_CLIENT_SECRET=%s\n' "$2" "$3" > $BASE/google-web.env
   echo "ID do Google salvo. Vale para os clientes criados daqui em diante."
   ;;
+meta-app)
+  [[ "${2:-}" =~ ^[0-9]{5,25}$ ]] || { echo "Uso: bash clientes.sh meta-app <ID do app> <chave secreta> [ID da configuração]  (ID do app: só números)"; exit 1; }
+  [[ "${3:-}" =~ ^[a-f0-9]{32}$ ]] || { echo "Chave secreta inválida (32 letras/números; Meta > app > Configurações do app > Básico)."; exit 1; }
+  [[ -z "${4:-}" || "${4:-}" =~ ^[0-9]{5,25}$ ]] || { echo "ID da configuração inválido (só números)."; exit 1; }
+  mkdir -p $BASE; chmod 711 $BASE
+  ( umask 077; printf 'IG_APP_ID=%s\nIG_APP_SECRET=%s\nIG_LOGIN=fb\nIG_CONFIG_ID=%s\n' "$2" "$3" "${4:-}" > $BASE/meta-app.env )
+  for d in $BASE/*/; do
+    [[ -f $d/.env ]] || continue
+    ap=$(basename "$d")
+    aplicar_meta "$d/.env"
+    systemctl restart "central-painel@$ap" 2>/dev/null || true
+    echo "  cliente $ap: botão do Instagram ligado"
+  done
+  if [[ -f /opt/youtube-mcp/.env && ! -f /opt/youtube-mcp/MIGRADO ]]; then
+    aplicar_meta /opt/youtube-mcp/.env
+    systemctl restart youtube-painel 2>/dev/null || true
+    echo "  painel antigo (/opt/youtube-mcp): botão do Instagram ligado"
+  fi
+  echo
+  echo "Cadastre UMA vez no app da Meta (Login do Facebook para Empresas > Configurações > URIs de redirecionamento do OAuth válidos):"
+  v=$(ig_volta); echo "   ${v:-https://<dominio-do-cliente>/api/instagram/volta  (sem painel ADM: uma por cliente)}"
+  ;;
 adm-instalar)
   DOM=${2:-}
   [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh adm-instalar adm.seudominio.com.br"; exit 1; }
@@ -467,6 +507,7 @@ EOF
   echo "Cadastre UMA vez no Google Cloud (cliente 'Aplicativo da Web' > URIs de redirecionamento):"
   echo "   https://$DOM/google/volta"
   echo "Depois disso, cliente novo não precisa de URI própria."
+  if [[ -f $BASE/meta-app.env ]]; then echo "No app da Meta (URIs de redirecionamento do OAuth): https://$DOM/instagram/volta"; fi
   ;;
 site-instalar)  # página pública do produto (página inicial, privacidade, termos), sem painel nem login
   DOM=${2:-}
@@ -606,6 +647,7 @@ atualizar)
     copiar_codigo "$d"
     chown -R "cl-$ap:cl-$ap" "$d"
     aplicar_volta_central "$ap"
+    aplicar_meta "$d/.env"
     if systemctl is-enabled --quiet "central-painel@$ap" 2>/dev/null; then
       systemctl restart "central-mcp@$ap" "central-painel@$ap"
     fi

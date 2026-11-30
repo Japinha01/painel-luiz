@@ -140,9 +140,18 @@ Usa a API oficial da Meta ("Instagram API com login do Instagram"). A conta prec
 
 **Apps novos da Meta (login unificado):** a tela mostra "API do Instagram (login unificado)" e o token é de **usuário do sistema** (começa com `EAA`, não vence). Em **Editar permissões** deixe marcadas `instagram_basic`, `instagram_manage_comments` e **`instagram_manage_insights`** (sem ela não há métricas); `pages_show_list` e `pages_read_engagement` ajudam o site a achar a conta sozinho. Gere o token em **2. Gerar tokens de acesso** e cole no site. Se o site pedir, informe também o ID da conta do Instagram (Meta Business Suite → Configurações → Contas do Instagram).
 
-Opcional, botão **Conectar com o Instagram** (em vez de colar token): no mesmo lugar, em "Configurar login comercial do Instagram", cadastre a URL de redirecionamento `https://SEU-DOMINIO/api/instagram/volta` e ponha no `.env` do painel `IG_APP_ID=` e `IG_APP_SECRET=` (o "ID do app do Instagram" e a "Chave secreta do app do Instagram" dessa página). Depois `systemctl restart youtube-painel` (ou rode o atualizar).
+### Botão "Conectar Instagram" (para clientes, sem token)
 
-Em modo de teste só funcionam contas adicionadas como testadoras. Para clientes conectarem a própria conta, o app precisa passar pela análise da Meta (permissões `instagram_business_basic`, `instagram_business_manage_insights`, `instagram_business_manage_comments`).
+O cliente clica em **Conectar Instagram**, entra com o Facebook e autoriza; o site guarda um token de Página, que não vence. A conta do Instagram precisa ser profissional e estar ligada a uma Página do Facebook.
+
+1. No app da Meta: **Casos de uso → Gerenciar mensagens e conteúdo no Instagram → Personalizar → API com login do Facebook**. Em **Permissões**, adicione `instagram_basic`, `instagram_manage_insights`, `instagram_manage_comments`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` e `business_management`.
+2. **Login do Facebook para Empresas → Configurações → URIs de redirecionamento do OAuth válidos:** `https://adm.SEU-DOMINIO/instagram/volta` (uma só, serve todos os clientes; sem painel ADM, cadastre `https://DOMINIO-DO-CLIENTE/api/instagram/volta` de cada um).
+3. Se o app pedir **Configurações** do login (Login do Facebook para Empresas → Configurações → Criar configuração, tipo "Token de acesso do usuário", com as permissões acima), anote o **ID da configuração**.
+4. **Configurações do app → Básico:** copie o **ID do app** e a **Chave secreta do app**.
+5. Na VPS: `sudo bash clientes.sh meta-app <ID do app> <chave secreta> [ID da configuração]`. Liga o botão em todos os clientes (e nos criados depois).
+6. **Modo de teste:** só entra quem tem função no app (Funções do app → adicionar como Testador ou Administrador). Para qualquer cliente entrar: **Análise do app** pedindo **acesso avançado** a essas permissões (a Meta pede vídeo mostrando o uso e a **verificação da empresa**) e depois mudar o app para **Ao vivo**.
+
+Painel fora do clientes.sh: ponha no `.env` `IG_APP_ID=`, `IG_APP_SECRET=` (e `IG_CONFIG_ID=` se houver) e reinicie. Apps com "API do Instagram com login do Instagram" podem usar `IG_LOGIN=ig` (entra direto pelo Instagram, sem Página; a URL de volta é a mesma).
 
 Limites da Meta: público (idade, gênero, cidades) só com 100+ seguidores; métricas da conta ficam ~2 anos; seguidores por dia só nos últimos 30 dias; o Instagram não deixa curtir nem fixar comentários pela API.
 

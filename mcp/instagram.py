@@ -18,7 +18,7 @@ from comum import ToolError, _abrir
 VERSAO = os.environ.get("IG_VERSAO", "v23.0")
 GRAPH = os.environ.get("IG_GRAPH", f"https://graph.instagram.com/{VERSAO}")  # token "IG..." (login do Instagram)
 GRAPH_FB = os.environ.get("IG_GRAPH_FB", f"https://graph.facebook.com/{VERSAO}")  # token "EAA..." (login unificado / Facebook)
-ESCOPOS = "instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_insights"
+ESCOPOS = "instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_insights,instagram_business_content_publish"
 ARQ = Path(os.environ.get("PAINEL_DADOS", Path(__file__).parent / "dados")) / "conta_instagram.json"
 FUSO_BR = dt.timezone(dt.timedelta(hours=-3))
 _lock = threading.Lock()
@@ -26,9 +26,18 @@ _falhou_renovar: dict = {}
 
 
 # ---------------------------------------------------------------- conexão e token
+ESCOPOS_FB = ("instagram_basic,instagram_manage_insights,instagram_manage_comments,instagram_content_publish,"
+              "pages_show_list,pages_read_engagement,business_management")
+
+
 def app_meta() -> dict:
-    """ID e chave do app da Meta (só para o botão Conectar). Sem eles, dá para colar o token."""
-    return {"id": os.environ.get("IG_APP_ID", "").strip(), "segredo": os.environ.get("IG_APP_SECRET", "").strip()}
+    """ID e chave do app da Meta (só para o botão Conectar). Sem eles, dá para colar o token.
+    IG_LOGIN=fb (padrão): entra pelo Facebook (login unificado; a conta do Instagram precisa estar ligada a uma Página).
+    IG_LOGIN=ig: entra direto pelo Instagram (apps que têm "API do Instagram com login do Instagram").
+    IG_CONFIG_ID: ID da configuração do "Login do Facebook para Empresas" (se o app pedir configuração em vez de permissões)."""
+    modo = os.environ.get("IG_LOGIN", "fb").strip().lower()
+    return {"id": os.environ.get("IG_APP_ID", "").strip(), "segredo": os.environ.get("IG_APP_SECRET", "").strip(),
+            "modo": "ig" if modo == "ig" else "fb", "config": os.environ.get("IG_CONFIG_ID", "").strip()}
 
 
 def conta() -> dict:
@@ -99,7 +108,8 @@ def _erro_amigavel(e: ToolError) -> ToolError:
     if any(x in m for x in ("Error validating access token", "Session has expired", "Invalid OAuth access token", "Cannot parse access token")):
         return ToolError("O acesso ao Instagram venceu ou foi revogado. No site, aba Instagram, conecte de novo.")
     if ("permission" in m.lower() and ("insights" in m.lower() or "comments" in m.lower())) or "(#10)" in m or "(#200)" in m:
-        return ToolError("Falta permissão no app da Meta: instagram_manage_insights (métricas) e instagram_manage_comments (comentários). "
+        return ToolError("Falta permissão no app da Meta: instagram_manage_insights (métricas), instagram_manage_comments (comentários) "
+                         "e instagram_content_publish (publicar). "
                          "Adicione em Editar permissões, gere o token de novo e cole no site.")
     return e
 
@@ -219,21 +229,49 @@ def info() -> dict:
     c = conta()
     exp = c.get("expira_em")
     return {"conectado": bool(c.get("token")), "usuario": c.get("username"), "autor": c.get("autor"), "em": c.get("em"),
-            "origem": c.get("origem"), "api": c.get("api") or _api(c.get("token", "")), "pode_conectar": bool(app_meta()["id"] and app_meta()["segredo"]),
+            "origem": c.get("origem"), "api": c.get("api") or _api(c.get("token", "")), "pode_conectar": bool(app_meta()["id"] and app_meta()["segredo"]), "login": app_meta()["modo"],
             "vence": dt.datetime.fromtimestamp(exp, FUSO_BR).strftime("%d/%m/%Y") if exp else None}
 
 
 def url_autorizar(volta: str, estado: str) -> str:
+    app = app_meta()
+    if app["modo"] == "fb":
+        p = {"client_id": app["id"], "redirect_uri": volta, "response_type": "code", "state": estado}
+        p.update({"config_id": app["config"]} if app["config"] else {"scope": ESCOPOS_FB})
+        return f"https://www.facebook.com/{VERSAO}/dialog/oauth?" + urllib.parse.urlencode(p)
     return "https://www.instagram.com/oauth/authorize?" + urllib.parse.urlencode({
-        "client_id": app_meta()["id"], "redirect_uri": volta, "response_type": "code", "scope": ESCOPOS,
+        "client_id": app["id"], "redirect_uri": volta, "response_type": "code", "scope": ESCOPOS,
         "state": estado, "enable_fb_login": "0", "force_reauth": "true"})
+
+
+def _paginas_com_instagram(token_usuario: str) -> list[dict]:
+    d = _get_bruto(f"{GRAPH_FB}/me/accounts", {"fields": "name,access_token,instagram_business_account{id,username}",
+                                               "limit": 100, "access_token": token_usuario})
+    return [pg for pg in d.get("data", []) if (pg.get("instagram_business_account") or {}).get("id") and pg.get("access_token")]
 
 
 def trocar_codigo(codigo: str, volta: str, autor: str) -> dict:
     app = app_meta()
+    codigo = codigo.split("#")[0]
+    if app["modo"] == "fb":
+        # código -> token curto do usuário -> token longo (60 dias) -> token da Página (não vence) ligada ao Instagram
+        r = _get_bruto(f"{GRAPH_FB}/oauth/access_token", {"client_id": app["id"], "client_secret": app["segredo"],
+                                                          "redirect_uri": volta, "code": codigo})
+        curto = r["access_token"]
+        try:
+            longo = _get_bruto(f"{GRAPH_FB}/oauth/access_token", {"grant_type": "fb_exchange_token", "client_id": app["id"],
+                                                                  "client_secret": app["segredo"], "fb_exchange_token": curto})["access_token"]
+        except (ToolError, KeyError):
+            longo = curto
+        pgs = _paginas_com_instagram(longo)
+        if not pgs:
+            raise ToolError("Não achei nenhuma conta do Instagram. A conta precisa ser profissional e estar ligada a uma Página do Facebook, "
+                            "e na tela da Meta é preciso marcar essa Página e essa conta.")
+        pg = pgs[0]
+        return salvar_token(pg["access_token"], autor, "site", conta_id=str(pg["instagram_business_account"]["id"]))
     r = _abrir_ig(urllib.request.Request("https://api.instagram.com/oauth/access_token", method="POST", data=urllib.parse.urlencode({
         "client_id": app["id"], "client_secret": app["segredo"], "grant_type": "authorization_code",
-        "redirect_uri": volta, "code": codigo.split("#")[0]}).encode()))
+        "redirect_uri": volta, "code": codigo}).encode()))
     return salvar_token(r["access_token"], autor, "site")
 
 
@@ -541,3 +579,71 @@ def ocultar(comentario_id: str, oculto: bool = True) -> dict:
 
 def apagar(comentario_id: str) -> dict:
     return enviar("DELETE", _id_ok(comentario_id))
+
+
+# ---------------------------------------------------------------- publicar
+# A Meta busca cada arquivo por um link público (https). Foto: só JPEG. Vídeo: MP4/MOV (H.264).
+# Agendar não existe na API: quem agenda é o painel, que chama publicar() na hora marcada.
+TIPOS_POST = ("foto", "carrossel", "reel", "story")
+
+
+def _conta_id() -> str:
+    c = conta()
+    return str(c.get("user_id") or _eu())
+
+
+def _esperar_pronto(cid: str, limite_s: int = 900):
+    """Vídeo precisa ser processado pela Meta antes de publicar (status_code FINISHED)."""
+    t0 = time.time()
+    while True:
+        d = get(cid, {"fields": "status_code,status"})
+        sc = d.get("status_code")
+        if sc in (None, "FINISHED", "PUBLISHED"):
+            return
+        if sc in ("ERROR", "EXPIRED"):
+            raise ToolError("A Meta recusou o arquivo (" + str(d.get("status") or sc) + "). Confira o formato: foto JPEG; "
+                            "vídeo MP4 ou MOV em H.264, de 3 s a 15 min (reels) ou até 60 s (story).")
+        if time.time() - t0 > limite_s:
+            raise ToolError("A Meta demorou demais para processar o vídeo. Tente de novo.")
+        time.sleep(5)
+
+
+def _container(url: str, video: bool, extra: dict) -> str:
+    p = dict(extra)
+    p["video_url" if video else "image_url"] = url
+    return enviar("POST", f"{_conta_id()}/media", p)["id"]
+
+
+def publicar(tipo: str, legenda: str, midias: list[dict]) -> dict:
+    """midias: [{"url": "https://...", "video": bool}]. Devolve {"id", "link"} do post publicado."""
+    if tipo not in TIPOS_POST:
+        raise ToolError("Tipo de post inválido.")
+    if not midias:
+        raise ToolError("Falta a foto ou o vídeo.")
+    leg = {"caption": legenda[:2200]} if legenda else {}
+    if tipo == "carrossel":
+        if not 2 <= len(midias) <= 10:
+            raise ToolError("Carrossel precisa de 2 a 10 fotos ou vídeos.")
+        filhos = [_container(m["url"], m["video"], {"is_carousel_item": "true", **({"media_type": "VIDEO"} if m["video"] else {})}) for m in midias]
+        for f in filhos:
+            _esperar_pronto(f)
+        cid = enviar("POST", f"{_conta_id()}/media", {"media_type": "CAROUSEL", "children": ",".join(filhos), **leg})["id"]
+    elif tipo == "reel":
+        if not midias[0]["video"]:
+            raise ToolError("Reels precisa de um vídeo.")
+        cid = _container(midias[0]["url"], True, {"media_type": "REELS", "share_to_feed": "true", **leg})
+    elif tipo == "story":
+        cid = _container(midias[0]["url"], midias[0]["video"], {"media_type": "STORIES"})
+    else:
+        if midias[0]["video"]:
+            raise ToolError("Para vídeo, use Reels.")
+        cid = _container(midias[0]["url"], False, leg)
+    _esperar_pronto(cid)
+    mid = enviar("POST", f"{_conta_id()}/media_publish", {"creation_id": cid})["id"]
+    link = None
+    try:
+        link = get(str(mid), {"fields": "permalink"}).get("permalink")
+    except ToolError:
+        pass
+    return {"id": str(mid), "link": link}
+

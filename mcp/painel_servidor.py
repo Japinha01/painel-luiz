@@ -592,10 +592,18 @@ def _meu_host() -> str:
     return urllib.parse.urlparse(url_publica()).hostname or ""
 
 
-def estado_assinado(nome: str) -> str:
+# PAINEL_IG_VOLTA: o mesmo esquema para o botão "Conectar Instagram" (uma URI só no app da Meta).
+VOLTA_IG_CENTRAL = os.environ.get("PAINEL_IG_VOLTA", "").strip()
+
+
+def volta_instagram() -> str:
+    return VOLTA_IG_CENTRAL or url_publica() + "/api/instagram/volta"
+
+
+def estado_assinado(nome: str, central: bool | None = None) -> str:
     corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + 900, "r": secrets.token_hex(8)}).encode()).decode()
     estado = corpo + "." + hmac.new(CHAVE, b"google:" + corpo.encode(), hashlib.sha256).hexdigest()
-    return f"{_meu_host()}~{estado}" if VOLTA_CENTRAL else estado
+    return f"{_meu_host()}~{estado}" if (bool(VOLTA_CENTRAL) if central is None else central) else estado
 
 
 def confere_estado(estado: str) -> str | None:
@@ -854,13 +862,13 @@ class Painel(BaseHTTPRequestHandler):
 
     # ---- Instagram (conectar e comentários)
     def instagram(self, metodo, resto, nome, q):
-        volta = url_publica() + "/api/instagram/volta"
+        volta = volta_instagram()
         if metodo == "GET" and resto == ["conectar"]:
             if not ig.info()["pode_conectar"]:
                 raise ErroHTTP(409, "Falta IG_APP_ID e IG_APP_SECRET no .env. Por enquanto, cole o token gerado no painel da Meta.")
             if not url_publica():
                 raise ErroHTTP(503, "Falta o endereço do site no .env (MCP_HOST_PUBLICO ou PAINEL_URL).")
-            return self.redirecionar(ig.url_autorizar(volta, estado_assinado(nome)))
+            return self.redirecionar(ig.url_autorizar(volta, estado_assinado(nome, bool(VOLTA_IG_CENTRAL))))
         if metodo == "GET" and resto == ["volta"]:
             if q.get("error"):
                 return self.redirecionar("/?instagram=cancelado")
@@ -869,9 +877,9 @@ class Painel(BaseHTTPRequestHandler):
                 return self.redirecionar("/?instagram=erro")
             try:
                 p = ig.trocar_codigo(q["code"], volta, nome)
-            except ToolError as e:
+            except (ToolError, KeyError) as e:
                 print("instagram volta:", e, flush=True)
-                return self.redirecionar("/?instagram=erro")
+                return self.redirecionar("/?" + urllib.parse.urlencode({"instagram": "erro", "motivo": str(e)[:300]}))
             esquecer_tudo()
             registrar(nome, "conectou o Instagram", "@" + str(p.get("username", "")), self.ip())
             return self.redirecionar("/?instagram=ok")

@@ -148,6 +148,8 @@ class Adm(BaseHTTPRequestHandler):
                 return self.responder(200, bruto=PAGINA.read_bytes(), tipo="text/html; charset=utf-8")
             if partes == ["google", "volta"] and metodo == "GET":
                 return self.google_volta(url.query)
+            if partes == ["instagram", "volta"] and metodo == "GET":
+                return self.google_volta(url.query, "/api/instagram/volta")
             if partes[0] != "api":
                 raise Erro(404, "Não encontrado.")
             if metodo == "POST" and self.headers.get("X-Adm") != "1":
@@ -165,15 +167,15 @@ class Adm(BaseHTTPRequestHandler):
             print("erro:", repr(e), flush=True)
             self.responder(500, {"erro": "Erro interno no ADM."})
 
-    def google_volta(self, query):
-        """URI única do Google para todos os clientes: repassa a resposta ao site do cliente escrito no state."""
+    def google_volta(self, query, destino="/api/google/volta"):
+        """URI única do Google (e do app da Meta) para todos os clientes: repassa a resposta ao site do cliente escrito no state."""
         q = urllib.parse.parse_qs(query)
         host = (q.get("state", [""])[0]).partition("~")[0].lower()
         dominios = {c.get("dominio") for c in script_json("json").get("clientes", [])}
         if not RE_DOM.match(host) or host not in dominios:
             raise Erro(400, "Endereço de volta desconhecido.")
         self.send_response(302)
-        self.send_header("Location", f"https://{host}/api/google/volta?{query}")
+        self.send_header("Location", f"https://{host}{destino}?{query}")
         self.send_header("Content-Length", "0")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")

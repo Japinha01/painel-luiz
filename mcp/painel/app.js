@@ -126,7 +126,7 @@ function errCopy(e){
 const DENIALS = new Set(["http_401"]);
 let rq = 0;
 function scheduleRender(){ if (rq) return; rq = requestAnimationFrame(() => { rq = 0; render(); }); }
-function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
+function toast(msg, ms){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600); }
 
 // Filtro de formato no topo: cada painel tem o seu
 const FORMATOS = {
@@ -2083,12 +2083,21 @@ function igEstado(box, qual){
 }
 function igConectarCard(box){
   const i = igInfo();
-  box.innerHTML = `<div class="card ig-conectar"><h2>Conectar o Instagram</h2>
-    <p>Precisa ser uma conta <strong>profissional</strong> (Empresa ou Criador de conteúdo). Os dados vêm da API oficial da Meta.</p>
-    ${i.pode_conectar ? '<p><a class="btn primary" href="/api/instagram/conectar">Conectar com o Instagram</a></p><p class="explain">Ou cole um token gerado no painel de desenvolvedor da Meta:</p>' : '<p class="explain">Cole o token gerado no painel de desenvolvedor da Meta (app → Instagram → 2. Gerar tokens de acesso). Serve token que começa com IG ou com EAA.</p>'}
-    <div class="row ig-token"><input id="igToken" type="password" autocomplete="off" placeholder="Token de acesso (IG… ou EAA…)" aria-label="Token do Instagram"></div>
+  const token = `<div class="row ig-token"><input id="igToken" type="password" autocomplete="off" placeholder="Token de acesso (IG… ou EAA…)" aria-label="Token do Instagram"></div>
     <div class="row ig-token"><input id="igContaId" inputmode="numeric" autocomplete="off" placeholder="ID da conta do Instagram (só se o site pedir)" aria-label="ID da conta do Instagram"><button class="btn primary" id="igSalvar" type="button">Salvar token</button></div>
-    <p class="explain" id="igMsg"></p></div>`;
+    <p class="explain" id="igMsg"></p>`;
+  box.innerHTML = i.pode_conectar
+    ? `<div class="card ig-conectar"><h2>Conectar o Instagram</h2>
+      <p>Clique no botão, entre com a sua conta e autorize. Leva menos de um minuto.</p>
+      <p><a class="btn primary" href="/api/instagram/conectar">Conectar Instagram</a></p>
+      <p class="explain">${i.login === "fb"
+        ? "A Meta pede para entrar com o <strong>Facebook</strong>: é assim que ela libera os números do Instagram. A conta do Instagram precisa ser <strong>profissional</strong> (Empresa ou Criador de conteúdo) e estar ligada a uma <strong>Página do Facebook</strong>. Na tela da Meta, deixe marcadas a Página e a conta do Instagram."
+        : "A conta do Instagram precisa ser <strong>profissional</strong> (Empresa ou Criador de conteúdo)."}
+      Dá para tirar o acesso quando quiser, aqui no painel ou nas configurações do Instagram.</p>
+      <details class="ig-avancado"><summary>Avançado: colar um token</summary>${token}</details></div>`
+    : `<div class="card ig-conectar"><h2>Conectar o Instagram</h2>
+      <p>Precisa ser uma conta <strong>profissional</strong> (Empresa ou Criador de conteúdo). Os dados vêm da API oficial da Meta.</p>
+      <p class="explain">Cole o token gerado no painel de desenvolvedor da Meta (app → Instagram → 2. Gerar tokens de acesso). Serve token que começa com IG ou com EAA.</p>${token}</div>`;
   $("igSalvar").onclick = async () => {
     const t = $("igToken").value.trim(); if (!t){ $("igMsg").textContent = "Cole o token primeiro."; return; }
     $("igSalvar").disabled = true; $("igMsg").textContent = "Conferindo com a Meta…";
@@ -2277,10 +2286,11 @@ function renderInstagram(){
 (() => {
   const r = new URLSearchParams(location.search).get("instagram");
   if (!r) return;
-  const msg = {ok:"Instagram conectado!", cancelado:"Conexão com o Instagram cancelada.", erro:"Não deu para conectar o Instagram. Tente de novo ou cole o token."}[r];
+  const motivo = new URLSearchParams(location.search).get("motivo");
+  const msg = {ok:"Instagram conectado!", cancelado:"Conexão com o Instagram cancelada.", erro:"Não deu para conectar o Instagram." + (motivo ? " " + motivo : " Tente de novo.")}[r];
   history.replaceState(null, "", location.pathname);
   if (r === "ok"){ S.plat = "ig"; store.set("bc.plat", "ig"); S.tab = "ig_geral"; store.set("bc.tab", "ig_geral"); }
-  if (msg) setTimeout(() => toast(msg), 300);
+  if (msg) setTimeout(() => toast(msg, r === "erro" ? 9000 : 2600), 300);
 })();
 // ---------- mídia kit: página com os números do canal e do Instagram para mandar a marcas ----------
 const KIT = {dados:null, gen:0};
