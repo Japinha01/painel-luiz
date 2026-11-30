@@ -2126,7 +2126,7 @@ const igSemStories = () => fmtAtual() === "stories" ? "Stories somem depois de 2
 function igData(iso){ return iso ? new Date(iso).toLocaleDateString("pt-BR", {day:"2-digit", month:"2-digit", year:"2-digit"}) : "—"; }
 const igNum = (v) => v == null ? "—" : fmt.format(n(v));
 function igRenderGeral(box){
-  if (igEstado(box, "metricas")) return;
+  if (igEstado(box, "metricas")){ box.prepend(igLinhaConta()); return; }
   const r = IG.resumo && !Array.isArray(IG.resumo) ? IG.resumo : {};
   const m = IG.metricas || {}, t = m.totais || {};
   box.textContent = "";
