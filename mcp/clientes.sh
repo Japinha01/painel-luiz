@@ -418,9 +418,12 @@ google-web)
 meta-app)
   [[ "${2:-}" =~ ^[0-9]{5,25}$ ]] || { echo "Uso: bash clientes.sh meta-app <ID do app> <chave secreta> [ig|fb] [ID da configuração]  (ID do app: só números)"; exit 1; }
   [[ "${3:-}" =~ ^[a-f0-9]{32}$ ]] || { echo "Chave secreta inválida (32 letras/números; Meta > app > Configurações do app > Básico)."; exit 1; }
-  MODO=${4:-ig}; CONF=${5:-}
-  if [[ "$MODO" =~ ^[0-9]+$ ]]; then CONF=$MODO; MODO=fb; fi  # jeito antigo: meta-app <id> <chave> <config_id>
-  [[ "$MODO" == ig || "$MODO" == fb ]] || { echo "Modo inválido: use ig (entra pelo Instagram) ou fb (pelo Facebook)."; exit 1; }
+  MODO=""; CONF=""
+  for a in "${@:4}"; do  # ig/fb e o ID da configuração, em qualquer ordem
+    case "$a" in ig|fb) MODO=$a ;; *[!0-9]*|"") echo "Não entendi '$a': use ig (entra pelo Instagram) ou fb (pelo Facebook)."; exit 1 ;; *) CONF=$a ;; esac
+  done
+  [[ -n "$MODO" ]] || { [[ -n "$CONF" ]] && MODO=fb || MODO=ig; }
+  [[ "$MODO" == ig ]] && CONF=""
   [[ -z "$CONF" || "$CONF" =~ ^[0-9]{5,25}$ ]] || { echo "ID da configuração inválido (só números)."; exit 1; }
   mkdir -p $BASE; chmod 711 $BASE
   ( umask 077; printf 'IG_APP_ID=%s\nIG_APP_SECRET=%s\nIG_LOGIN=%s\nIG_CONFIG_ID=%s\n' "$2" "$3" "$MODO" "$CONF" > $BASE/meta-app.env )
