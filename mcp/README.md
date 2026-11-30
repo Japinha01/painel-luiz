@@ -142,16 +142,16 @@ Usa a API oficial da Meta ("Instagram API com login do Instagram"). A conta prec
 
 ### Botão "Conectar Instagram" (para clientes, sem token)
 
-O cliente clica em **Conectar Instagram**, entra com o Facebook e autoriza; o site guarda um token de Página, que não vence. A conta do Instagram precisa ser profissional e estar ligada a uma Página do Facebook.
+O cliente clica em **Conectar Instagram**, entra com a conta do **Instagram** e autoriza. Não precisa de Página do Facebook; a conta só precisa ser profissional. O acesso vale 60 dias e o site renova sozinho.
 
-1. No app da Meta: **Casos de uso → Gerenciar mensagens e conteúdo no Instagram → Personalizar → API com login do Facebook**. Em **Permissões**, adicione `instagram_basic`, `instagram_manage_insights`, `instagram_manage_comments`, `instagram_content_publish`, `pages_show_list`, `pages_read_engagement` e `business_management`.
-2. **Login do Facebook para Empresas → Configurações → URIs de redirecionamento do OAuth válidos:** `https://adm.SEU-DOMINIO/instagram/volta` (uma só, serve todos os clientes; sem painel ADM, cadastre `https://DOMINIO-DO-CLIENTE/api/instagram/volta` de cada um).
-3. Se o app pedir **Configurações** do login (Login do Facebook para Empresas → Configurações → Criar configuração, tipo "Token de acesso do usuário", com as permissões acima), anote o **ID da configuração**.
-4. **Configurações do app → Básico:** copie o **ID do app** e a **Chave secreta do app**.
-5. Na VPS: `sudo bash clientes.sh meta-app <ID do app> <chave secreta> [ID da configuração]`. Liga o botão em todos os clientes (e nos criados depois).
-6. **Modo de teste:** só entra quem tem função no app (Funções do app → adicionar como Testador ou Administrador). Para qualquer cliente entrar: **Análise do app** pedindo **acesso avançado** a essas permissões (a Meta pede vídeo mostrando o uso e a **verificação da empresa**) e depois mudar o app para **Ao vivo**.
+1. No app da Meta (caso de uso da API do Instagram), em **URL de redirecionamento**, cadastre `https://adm.SEU-DOMINIO/instagram/volta` (uma só, serve todos os clientes; sem painel ADM, cadastre `https://DOMINIO-DO-CLIENTE/api/instagram/volta` de cada um).
+2. **Configurações do app → Básico:** copie o **ID do app** e a **Chave secreta do app**.
+3. Na VPS: `sudo bash clientes.sh meta-app <ID do app> <chave secreta>`. Liga o botão em todos os clientes (e nos criados depois).
+4. **Modo de teste:** só entra quem for **Testador do Instagram** no app (Funções do app). Para qualquer cliente entrar: **Análise do app** pedindo **acesso avançado** a `instagram_business_basic`, `instagram_business_manage_insights`, `instagram_business_manage_comments` e `instagram_business_content_publish` (a Meta pede vídeo mostrando o uso e a **verificação da empresa**), e depois mudar o app para **Ao vivo**.
 
-Painel fora do clientes.sh: ponha no `.env` `IG_APP_ID=`, `IG_APP_SECRET=` (e `IG_CONFIG_ID=` se houver) e reinicie. Apps com "API do Instagram com login do Instagram" podem usar `IG_LOGIN=ig` (entra direto pelo Instagram, sem Página; a URL de volta é a mesma).
+Alternativa pelo Facebook (conta ligada a uma Página; abre as telas de Portfólio da Meta): `meta-app <ID> <chave> fb [ID da configuração]`.
+
+Painel fora do clientes.sh: ponha no `.env` `IG_APP_ID=`, `IG_APP_SECRET=` e `IG_LOGIN=ig` e reinicie.
 
 Limites da Meta: público (idade, gênero, cidades) só com 100+ seguidores; métricas da conta ficam ~2 anos; seguidores por dia só nos últimos 30 dias; o Instagram não deixa curtir nem fixar comentários pela API.
 

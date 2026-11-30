@@ -16,8 +16,8 @@
 #   bash clientes.sh contato <apelido> "<e-mail ou WhatsApp>"         contato que aparece para o cliente
 #   bash clientes.sh contato-padrao "<e-mail ou WhatsApp>"            contato dos clientes novos e dos que estão sem contato
 #   bash clientes.sh adm-instalar <dominio>                           instala o painel ADM (site para fazer tudo isso)
-#   bash clientes.sh meta-app <app_id> <chave_secreta> [config_id]     liga o botão "Conectar Instagram" em todos os clientes
-#                                                                     (app da Meta; config_id só se o app usar configuração do login)
+#   bash clientes.sh meta-app <app_id> <chave_secreta> [ig|fb] [config_id]  liga o botão "Conectar Instagram" em todos os clientes
+#                                                                     (ig = entra pelo Instagram, padrão; fb = pelo Facebook, com config_id opcional)
 #   bash clientes.sh migrar-ultra [apelido]                           passa o painel antigo do Ultra (/opt/youtube-mcp) a ser um cliente
 #                                                                     (padrão: ultra), com cortesia; mesmo site, senha, dados e conector
 #   bash clientes.sh desfazer-migracao [apelido]                      volta o Ultra para o painel antigo (se algo der errado)
@@ -416,11 +416,14 @@ google-web)
   echo "ID do Google salvo. Vale para os clientes criados daqui em diante."
   ;;
 meta-app)
-  [[ "${2:-}" =~ ^[0-9]{5,25}$ ]] || { echo "Uso: bash clientes.sh meta-app <ID do app> <chave secreta> [ID da configuração]  (ID do app: só números)"; exit 1; }
+  [[ "${2:-}" =~ ^[0-9]{5,25}$ ]] || { echo "Uso: bash clientes.sh meta-app <ID do app> <chave secreta> [ig|fb] [ID da configuração]  (ID do app: só números)"; exit 1; }
   [[ "${3:-}" =~ ^[a-f0-9]{32}$ ]] || { echo "Chave secreta inválida (32 letras/números; Meta > app > Configurações do app > Básico)."; exit 1; }
-  [[ -z "${4:-}" || "${4:-}" =~ ^[0-9]{5,25}$ ]] || { echo "ID da configuração inválido (só números)."; exit 1; }
+  MODO=${4:-ig}; CONF=${5:-}
+  if [[ "$MODO" =~ ^[0-9]+$ ]]; then CONF=$MODO; MODO=fb; fi  # jeito antigo: meta-app <id> <chave> <config_id>
+  [[ "$MODO" == ig || "$MODO" == fb ]] || { echo "Modo inválido: use ig (entra pelo Instagram) ou fb (pelo Facebook)."; exit 1; }
+  [[ -z "$CONF" || "$CONF" =~ ^[0-9]{5,25}$ ]] || { echo "ID da configuração inválido (só números)."; exit 1; }
   mkdir -p $BASE; chmod 711 $BASE
-  ( umask 077; printf 'IG_APP_ID=%s\nIG_APP_SECRET=%s\nIG_LOGIN=fb\nIG_CONFIG_ID=%s\n' "$2" "$3" "${4:-}" > $BASE/meta-app.env )
+  ( umask 077; printf 'IG_APP_ID=%s\nIG_APP_SECRET=%s\nIG_LOGIN=%s\nIG_CONFIG_ID=%s\n' "$2" "$3" "$MODO" "$CONF" > $BASE/meta-app.env )
   for d in $BASE/*/; do
     [[ -f $d/.env ]] || continue
     ap=$(basename "$d")
@@ -434,7 +437,8 @@ meta-app)
     echo "  painel antigo (/opt/youtube-mcp): botão do Instagram ligado"
   fi
   echo
-  echo "Cadastre UMA vez no app da Meta (Login do Facebook para Empresas > Configurações > URIs de redirecionamento do OAuth válidos):"
+  echo "Login pelo: $([[ $MODO == ig ]] && echo Instagram || echo Facebook)"
+  echo "Cadastre UMA vez no app da Meta (URL de redirecionamento do login):"
   v=$(ig_volta); echo "   ${v:-https://<dominio-do-cliente>/api/instagram/volta  (sem painel ADM: uma por cliente)}"
   ;;
 adm-instalar)

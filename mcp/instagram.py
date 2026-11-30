@@ -32,10 +32,10 @@ ESCOPOS_FB = ("instagram_basic,instagram_manage_insights,instagram_manage_commen
 
 def app_meta() -> dict:
     """ID e chave do app da Meta (só para o botão Conectar). Sem eles, dá para colar o token.
-    IG_LOGIN=fb (padrão): entra pelo Facebook (login unificado; a conta do Instagram precisa estar ligada a uma Página).
-    IG_LOGIN=ig: entra direto pelo Instagram (apps que têm "API do Instagram com login do Instagram").
+    IG_LOGIN=fb: entra pelo Facebook (login unificado; a conta do Instagram precisa estar ligada a uma Página).
+    IG_LOGIN=ig (padrão): entra direto pelo Instagram (sem Página do Facebook).
     IG_CONFIG_ID: ID da configuração do "Login do Facebook para Empresas" (se o app pedir configuração em vez de permissões)."""
-    modo = os.environ.get("IG_LOGIN", "fb").strip().lower()
+    modo = os.environ.get("IG_LOGIN", "ig").strip().lower()
     return {"id": os.environ.get("IG_APP_ID", "").strip(), "segredo": os.environ.get("IG_APP_SECRET", "").strip(),
             "modo": "ig" if modo == "ig" else "fb", "config": os.environ.get("IG_CONFIG_ID", "").strip()}
 
@@ -299,6 +299,8 @@ def trocar_codigo(codigo: str, volta: str, autor: str) -> dict:
     r = _abrir_ig(urllib.request.Request("https://api.instagram.com/oauth/access_token", method="POST", data=urllib.parse.urlencode({
         "client_id": app["id"], "client_secret": app["segredo"], "grant_type": "authorization_code",
         "redirect_uri": volta, "code": codigo}).encode()))
+    if not r.get("access_token") and isinstance(r.get("data"), list) and r["data"]:
+        r = r["data"][0]  # algumas versões devolvem {"data": [{...}]}
     return salvar_token(r["access_token"], autor, "site")
 
 
