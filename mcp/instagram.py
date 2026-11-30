@@ -237,7 +237,9 @@ def url_autorizar(volta: str, estado: str) -> str:
     app = app_meta()
     if app["modo"] == "fb":
         p = {"client_id": app["id"], "redirect_uri": volta, "response_type": "code", "state": estado}
-        p.update({"config_id": app["config"], "override_default_response_type": "true"} if app["config"] else {"scope": ESCOPOS_FB})
+        # igual ao "URL de login" que a Meta mostra na configuração; prompt=login abre a tela que deixa entrar com o Instagram
+        p.update({"config_id": app["config"], "display": "popup", "override_default_response_type": "true", "prompt": "login"}
+                 if app["config"] else {"scope": ESCOPOS_FB})
         return f"https://www.facebook.com/{VERSAO}/dialog/oauth?" + urllib.parse.urlencode(p)
     return "https://www.instagram.com/oauth/authorize?" + urllib.parse.urlencode({
         "client_id": app["id"], "redirect_uri": volta, "response_type": "code", "scope": ESCOPOS,
