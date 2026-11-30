@@ -203,6 +203,21 @@ class Adm(BaseHTTPRequestHandler):
             return self.responder(200, script_json("json"))
         if p == ["opinioes"] and metodo == "GET":
             return self.responder(200, {"itens": script_json("opinioes-json")})
+        if p == ["tickets"] and metodo == "GET":
+            return self.responder(200, {"itens": script_json("tickets-json")})
+        if len(p) == 4 and p[0] == "tickets" and RE_AP.match(p[1]) and re.match(r"^[a-f0-9]{16}$", p[2]) and metodo == "POST":
+            ap, id_, acao = p[1], p[2], p[3]
+            if acao not in ("responder", "fechar", "reabrir"):
+                raise Erro(404, "Não encontrado.")
+            texto = str(self.corpo().get("texto", "")).strip()[:4000] if acao == "responder" else ""
+            if acao == "responder" and not texto:
+                raise Erro(400, "Escreva a resposta.")
+            saida = script("ticket", ap, id_, acao, base64.b64encode(texto.encode()).decode() if texto else "")
+            registrar({"responder": "respondeu chamado", "fechar": "fechou chamado", "reabrir": "reabriu chamado"}[acao], ap, ip)
+            try:
+                return self.responder(200, json.loads(saida))
+            except json.JSONDecodeError:
+                return self.responder(200, {"ok": True})
         if p == ["registro"] and metodo == "GET":
             try:
                 l = json.loads((DADOS / "registro.json").read_text("utf-8"))

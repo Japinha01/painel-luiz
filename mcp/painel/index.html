@@ -293,6 +293,83 @@ body.kit-aberto{overflow:hidden}
   .kit-rede,.kit-2>div,.kit-dest{break-inside:avoid}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+
+/* ===== Layout novo: menu lateral + barra de cima com avatar ===== */
+.app{display:grid;grid-template-columns:248px minmax(0,1fr);min-height:100vh;min-height:100dvh}
+#side{position:sticky;top:0;height:100vh;height:100dvh;overflow:auto;background:var(--panel);border-right:1px solid var(--line);padding:18px 14px calc(18px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:18px;z-index:30}
+.marca{display:flex;align-items:center;gap:10px;padding:2px 6px}
+.marca-ico{width:34px;height:34px;border-radius:10px;background:var(--accent);color:var(--panel);display:grid;place-items:center;font:700 1.05rem var(--f-display);flex:none}
+.marca .nomePainel{font:700 1.05rem/1.2 var(--f-display);letter-spacing:-.01em;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-fechar{display:none;border:0;background:none;font-size:1.1rem;color:var(--muted);cursor:pointer;padding:6px}
+#side .plat{display:grid;grid-template-columns:1fr 1fr;width:100%;margin:0}
+#side .plat button{justify-content:center;padding:7px 6px;font-size:.88rem}
+nav.tabs{display:flex;flex-direction:column;gap:14px;border:0;grid-template-columns:none}
+nav.tabs .grupo{display:flex;flex-direction:column;gap:2px}
+nav.tabs .grupo-tit{font-size:.7rem;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600;padding:0 10px 4px}
+nav.tabs button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-radius:10px;background:none;padding:8px 10px;cursor:pointer;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:0;flex:none;font-size:.94rem}
+nav.tabs button svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
+nav.tabs button:hover{background:color-mix(in srgb,var(--accent-soft) 60%,transparent)}
+nav.tabs button[aria-current="page"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+nav.tabs button[aria-current="page"] svg{opacity:1}
+nav.tabs .dot{margin-left:auto}
+.side-pe{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.side-pe .modo{display:grid;grid-template-columns:1fr 1fr;width:100%}
+.side-pe .modo button{padding:6px 4px;font-size:.86rem}
+.wrap{max-width:1180px;width:100%;margin:0 auto;padding-top:18px}
+header.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);margin:-18px calc(-1 * max(16px,env(safe-area-inset-left,0px))) 0;padding:14px max(16px,env(safe-area-inset-left,0px)) 12px;border-bottom:1px solid var(--line);align-items:center;flex-wrap:wrap}
+header.top .title-block{flex:1 1 220px}
+header.top h1{font-size:clamp(1.3rem,2.6vw,1.7rem)}
+header.top #updated{font-size:.82rem}
+.btn.icone{display:inline-grid;place-items:center;width:36px;height:36px;padding:0}
+.btn.icone svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn.icone.menu-btn{display:none}
+.conta{position:relative}
+.avatar{width:38px;height:38px;border-radius:50%;border:2px solid var(--panel);background:var(--accent);color:var(--panel);font:700 1rem var(--f-display);cursor:pointer;box-shadow:0 0 0 1px var(--line);display:grid;place-items:center}
+.conta-menu{position:absolute;right:0;top:calc(100% + 8px);min-width:220px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.18);padding:6px;display:flex;flex-direction:column;z-index:35}
+.conta-menu[hidden]{display:none}
+.conta-quem{display:flex;flex-direction:column;padding:8px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.conta-quem .muted{font-size:.82rem}
+.conta-menu button{border:0;background:none;text-align:left;padding:9px 10px;border-radius:9px;cursor:pointer;font-weight:500;text-decoration:none;color:var(--ink);font-size:.93rem}
+.conta-menu button:hover{background:var(--accent-soft)}
+.conta-menu button.who{text-decoration:none;font-size:.93rem;color:var(--ink);padding:9px 10px}
+.conta-menu button[hidden]{display:none}
+.conta-menu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
+#sair{color:var(--bad)}
+.card{border-radius:16px;box-shadow:0 1px 2px rgba(16,24,20,.04),0 4px 14px rgba(16,24,20,.04)}
+.kpi{position:relative;overflow:hidden}
+.kpi::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--accent);opacity:.7}
+.side-fundo{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:29}
+.side-fundo[hidden]{display:none}
+@media (max-width:899px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  #side{position:fixed;left:0;top:0;bottom:0;width:min(290px,86vw);transform:translateX(-102%);transition:transform .22s ease;box-shadow:0 0 40px rgba(0,0,0,.25)}
+  #side.aberto{transform:none}
+  .side-fechar{display:block}
+  .btn.icone.menu-btn{display:inline-grid}
+  header.top .conta{order:2}
+  header.top .controls{order:3}
+  header.top .controls select{flex:1 1 0;min-width:0;width:0}
+  header.top .controls .per-custom{flex-basis:100%;order:9}
+  #kitBtn{display:none}
+  header.top{gap:10px}
+  header.top .title-block{flex:1 1 0;min-width:0}
+  header.top .controls{order:3;width:100%}
+  header.top .controls select{flex:1 1 0;min-width:0;width:0}
+}
+@media (prefers-reduced-motion:reduce){#side{transition:none}}
+.sup-form{display:flex;flex-direction:column;gap:10px}
+.sup-form input,.sup-form textarea,.sup-tk textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.sup-tk{display:flex;flex-direction:column;gap:10px}
+.sup-cab{display:flex;gap:10px;align-items:center;flex-wrap:wrap;cursor:pointer;border:0;background:none;padding:0;text-align:left;color:var(--ink);width:100%}
+.sup-cab strong{flex:1 1 200px}
+.sup-msg{border-radius:12px;padding:10px 12px;background:var(--bg);max-width:min(560px,92%)}
+.sup-msg.suporte{background:var(--accent-soft);align-self:flex-start}
+.sup-msg.cliente{align-self:flex-end}
+.sup-msg p{white-space:pre-wrap;margin-top:2px}
+.sup-msg .muted{font-size:.78rem}
+.conta-menu .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin-left:6px;vertical-align:middle}
+.avatar{position:relative}
+.avatar .dot{position:absolute;top:-2px;right:-2px;width:10px;height:10px;border-radius:50%;background:var(--bad);border:2px solid var(--panel)}
 </style>
 <style>
 *{box-sizing:border-box}
@@ -513,18 +590,33 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   </div>
 </div>
 
+<div class="app">
+<aside id="side" aria-label="Menu">
+  <div class="marca"><span class="marca-ico" aria-hidden="true">C</span><span class="nomePainel">Central Ultra</span>
+    <button class="side-fechar" id="sideFechar" type="button" aria-label="Fechar menu">✕</button></div>
+  <div class="seg plat" id="plat" role="group" aria-label="Painel">
+    <button type="button" data-plat="yt" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" class="furo"/></svg>YouTube</button>
+    <button type="button" data-plat="ig" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke-width="2.2"/><circle cx="12" cy="12" r="4" fill="none" stroke-width="2.2"/><circle cx="17.3" cy="6.7" r="1.3"/></svg>Instagram</button>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Seções"></nav>
+  <nav class="subtabs" id="subtabs" hidden></nav>
+  <div class="side-pe">
+    <div class="seg modo" role="group" aria-label="Nível de detalhe">
+      <button id="modeSimple" aria-pressed="true">Simples</button>
+      <button id="modeDetail" aria-pressed="false">Detalhado</button>
+    </div>
+  </div>
+</aside>
+<div class="side-fundo" id="sideFundo" hidden></div>
 <div class="wrap">
   <header class="top">
+    <button class="btn icone menu-btn" id="menuBtn" type="button" aria-label="Abrir menu" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     <div class="title-block">
       <span class="eyebrow" id="channelLine">YouTube · carregando canal…</span>
-      <h1 class="nomePainel">Central Ultra</h1>
+      <h1 id="tituloAba">Visão geral</h1>
       <span class="muted" id="updated">Buscando dados do YouTube…</span>
     </div>
     <div class="controls">
-      <div class="seg" role="group" aria-label="Nível de detalhe">
-        <button id="modeSimple" aria-pressed="true">Simples</button>
-        <button id="modeDetail" aria-pressed="false">Detalhado</button>
-      </div>
       <select id="period" aria-label="Período">
         <option value="7">Últimos 7 dias</option>
         <option value="28" selected>Últimos 28 dias</option>
@@ -542,12 +634,21 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
         <input type="date" id="perIni" aria-label="Data inicial"> a <input type="date" id="perFim" aria-label="Data final">
         <button class="btn" id="perOk" type="button">Aplicar</button>
       </span>
-      <button class="btn" id="refresh">Atualizar</button>
-      <button class="who" id="who" type="button" title="Minha senha"></button>
+      <button class="btn icone" id="refresh" type="button" title="Atualizar" aria-label="Atualizar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
       <button class="btn" id="kitBtn" type="button" title="Página com seus números para mandar a marcas">Mídia kit</button>
-      <button class="btn" id="aparBtn" type="button" aria-haspopup="dialog">Aparência</button>
-      <button class="btn" id="opiniaoBtn" type="button">Dar opinião</button>
-      <button class="btn" id="sair">Sair</button>
+    </div>
+    <div class="conta">
+      <button class="avatar" id="avatarBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="contaMenu" title="Minha conta"><span id="avatarLetra">?</span></button>
+      <div class="conta-menu" id="contaMenu" role="menu" hidden>
+        <div class="conta-quem"><strong id="contaNome">—</strong><span class="muted" id="contaPainel"></span></div>
+        <button role="menuitem" class="who" id="who" type="button">Minha senha</button>
+        <button role="menuitem" id="kitMenuBtn" type="button">Mídia kit</button>
+        <button role="menuitem" id="aparBtn" type="button" aria-haspopup="dialog">Aparência</button>
+        <button role="menuitem" id="suporteBtn" type="button">Suporte</button>
+        <button role="menuitem" id="opiniaoBtn" type="button">Dar opinião</button>
+        <hr>
+        <button role="menuitem" id="sair" type="button">Sair</button>
+      </div>
     </div>
   </header>
 
@@ -557,14 +658,6 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
     <div style="margin-top:10px"><a class="btn primary" href="/api/google/conectar" id="conectarBtn">Conectar canal do YouTube</a></div>
   </div>
   <div id="banner" class="banner" hidden></div>
-
-  <div class="seg plat" id="plat" role="group" aria-label="Painel">
-    <button type="button" data-plat="yt" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9l5 3-5 3z" class="furo"/></svg>YouTube</button>
-    <button type="button" data-plat="ig" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke-width="2.2"/><circle cx="12" cy="12" r="4" fill="none" stroke-width="2.2"/><circle cx="17.3" cy="6.7" r="1.3"/></svg>Instagram</button>
-  </div>
-  <nav class="tabs" id="tabs" role="tablist"></nav>
-  <nav class="subtabs" id="subtabs" role="tablist" aria-label="Abas da seção"></nav>
-
 
   <!-- VISÃO GERAL -->
   <section id="tab-geral" data-tab="geral" class="grid">
@@ -856,7 +949,10 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
     </div>
   </section>
 
+  <section data-tab="suporte" class="grid" hidden><div id="supBox" class="grid"></div></section>
+
   <p class="foot" id="foot">Dados: YouTube Analytics do canal, atualizados a cada 10 minutos. Impressões e CTR de miniatura só aparecem no YouTube Studio.</p>
+</div>
 </div>
 <script src="mapa_brasil.js"></script>
 <script src="app.js"></script>

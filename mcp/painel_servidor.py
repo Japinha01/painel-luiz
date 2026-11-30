@@ -715,7 +715,7 @@ class Painel(BaseHTTPRequestHandler):
             partes = caminho.strip("/").split("/")[1:]
             alvo = partes[0] if partes else ""
             t = teste_info()
-            if t and t["acabou"] and alvo not in ("eu", "sair", "opiniao", "senha"):
+            if t and t["acabou"] and alvo not in ("eu", "sair", "opiniao", "senha", "suporte"):
                 raise ErroHTTP(402, "O período de teste grátis terminou. Fale com quem te passou o acesso para continuar.")
             if alvo == "opiniao" and metodo == "POST":
                 return self.opiniao(nome)
@@ -747,6 +747,8 @@ class Painel(BaseHTTPRequestHandler):
                 return self.comentarios(metodo, partes[1:])
             if alvo == "agendamentos":
                 return self.agendamentos(metodo, partes[1:], q)
+            if alvo == "suporte":
+                return self.suporte(metodo, partes[1:])
             raise ErroHTTP(404, "Não encontrado.")
         except ErroHTTP as e:
             self.responder(e.codigo, {"erro": e.msg})
@@ -859,6 +861,50 @@ class Painel(BaseHTTPRequestHandler):
         esquecer_tudo()
         registrar(nome, "conectou o canal do YouTube", canal["snippet"].get("title", ""), self.ip())
         self.redirecionar("/?google=ok")
+
+    # ---- Suporte: chamados do cliente; quem cuida do painel responde pelo painel ADM (clientes.sh tickets-*)
+    def suporte(self, metodo, resto):
+        if metodo == "GET" and not resto:
+            itens = sorted(ler("tickets.json", []), key=lambda t: t.get("atualizado_em", ""), reverse=True)
+            return self.responder(200, {"itens": itens[:100], "contato": os.environ.get("PAINEL_CONTATO", "")})
+        if metodo == "POST" and not resto:
+            d = self.corpo_json()
+            assunto, texto = txt(d.get("assunto"), 120).strip(), txt(d.get("texto"), 4000).strip()
+            if not assunto or not texto:
+                raise ErroHTTP(400, "Escreva o assunto e a mensagem.")
+            abertos = [t for t in ler("tickets.json", []) if t.get("status") != "fechado"]
+            if len(abertos) >= 30:
+                raise ErroHTTP(429, "Muitos chamados abertos. Responda ou feche algum antes de abrir outro.")
+            agora = agora_iso()
+            item = {"id": novo_id(), "assunto": assunto, "autor": self.nome, "criado_em": agora, "atualizado_em": agora,
+                    "status": "aberto", "msgs": [{"de": "cliente", "autor": self.nome, "texto": texto, "em": agora}]}
+            alterar("tickets.json", [], lambda l: l.append(item))
+            registrar(self.nome, "abriu chamado no suporte", assunto, self.ip())
+            return self.responder(200, {"ok": True, "item": item})
+        if metodo == "POST" and len(resto) in (1, 2) and RE_ID.match(resto[0]):
+            id_, acao = resto[0], (resto[1] if len(resto) == 2 else "responder")
+            if acao not in ("responder", "fechar", "reabrir"):
+                raise ErroHTTP(404, "Não encontrado.")
+            texto = txt(self.corpo_json().get("texto"), 4000).strip() if acao == "responder" else ""
+            if acao == "responder" and not texto:
+                raise ErroHTTP(400, "Escreva a mensagem.")
+            agora = agora_iso()
+
+            def f(l):
+                for t in l:
+                    if t["id"] == id_:
+                        if acao == "responder":
+                            t["msgs"].append({"de": "cliente", "autor": self.nome, "texto": texto, "em": agora})
+                            t["status"] = "aberto"
+                        else:
+                            t["status"] = "fechado" if acao == "fechar" else "aberto"
+                        t["atualizado_em"] = agora
+                        return t
+            item = alterar("tickets.json", [], f)
+            if not item:
+                raise ErroHTTP(404, "Chamado não encontrado.")
+            return self.responder(200, {"ok": True, "item": item})
+        raise ErroHTTP(404, "Não encontrado.")
 
     # ---- Instagram (conectar e comentários)
     def instagram(self, metodo, resto, nome, q):

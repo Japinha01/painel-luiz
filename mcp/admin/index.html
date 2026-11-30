@@ -58,6 +58,11 @@ a{color:var(--accent)}
 #login form{width:min(360px,100%);display:flex;flex-direction:column;gap:12px}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;max-width:min(92vw,520px);z-index:20}
 .msg{font-size:.88rem;color:var(--muted);min-height:1.2em}
+.tk{display:flex;flex-direction:column;gap:8px}
+.tk-msg{border-left:3px solid var(--line);padding:4px 10px}
+.tk-msg.eu{border-left-color:var(--accent)}
+.tk-msg p{white-space:pre-wrap;margin:2px 0 0}
+.chip.neutral{background:var(--line);color:var(--muted)}
 </style>
 </head>
 <body>
@@ -106,6 +111,11 @@ a{color:var(--accent)}
   <section>
     <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2>Clientes</h2><span class="muted" id="cliNota"></span></div>
     <div class="clientes" id="clientes"><div class="card muted">Carregando…</div></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between"><h2>Suporte</h2><span class="muted" id="tkNota"></span></div>
+    <div id="tickets" style="margin-top:8px"><p class="muted">Carregando…</p></div>
   </section>
 
   <section class="card">
@@ -253,6 +263,43 @@ function renderOpinioes(){
   }
 }
 
+let tickets = null, tkAberto = null;
+const TK_ST = {aberto:["Esperando você","amber"], respondido:["Respondido",""], fechado:["Fechado","neutral"]};
+function renderTickets(){
+  const box = $("tickets"); box.textContent = "";
+  const abertos = (tickets || []).filter(t => t.status === "aberto").length;
+  $("tkNota").textContent = abertos ? abertos + " esperando resposta" : "";
+  if (!tickets || !tickets.length){ box.appendChild(el("p","muted","Nenhum chamado ainda.")); return; }
+  for (const t of tickets){
+    const d = el("div","op tk");
+    const cab = el("div","row"); cab.style.cursor = "pointer";
+    const [rot, cls] = TK_ST[t.status] || [t.status, "neutral"];
+    cab.append(el("strong","", t.assunto), el("span","chip " + cls, rot), el("span","muted", t.cliente + " · " + (t.autor || "?") + " · " + fmtData(t.atualizado_em)));
+    const chave = t.cliente + "/" + t.id;
+    cab.onclick = () => { tkAberto = tkAberto === chave ? null : chave; renderTickets(); };
+    d.appendChild(cab);
+    if (tkAberto === chave){
+      for (const m of t.msgs || []){
+        const b = el("div","tk-msg" + (m.de === "suporte" ? " eu" : ""));
+        b.append(el("span","muted", (m.de === "suporte" ? "Você" : m.autor || "Cliente") + " · " + fmtData(m.em)), el("p","", m.texto));
+        d.appendChild(b);
+      }
+      const ta = document.createElement("textarea"); ta.rows = 3; ta.maxLength = 4000; ta.placeholder = "Sua resposta para o cliente"; ta.style.width = "100%";
+      const acts = el("div","row");
+      const env = el("button","btn primary","Responder"); env.type = "button";
+      const acao = async (a) => {
+        try{ await api("/api/tickets/" + t.cliente + "/" + t.id + "/" + a, {method:"POST", json:{texto: ta.value}}); toast(a === "responder" ? "Resposta enviada." : "Pronto."); const j = await api("/api/tickets"); tickets = j.itens || []; renderTickets(); }
+        catch(e){ toast(e.message); }
+      };
+      env.onclick = () => { if (ta.value.trim()) acao("responder"); };
+      const fx = el("button","btn", t.status === "fechado" ? "Reabrir" : "Fechar chamado"); fx.type = "button";
+      fx.onclick = () => acao(t.status === "fechado" ? "reabrir" : "fechar");
+      acts.append(env, fx); d.append(ta, acts);
+    }
+    box.appendChild(d);
+  }
+}
+
 function renderRegistro(itens){
   const box = $("registro"); box.textContent = "";
   if (!itens.length){ box.appendChild(el("p","muted","Nada ainda.")); return; }
@@ -264,8 +311,8 @@ function renderRegistro(itens){
 
 async function carregar(){
   try{
-    const [c, o, r] = await Promise.all([api("/api/clientes"), api("/api/opinioes"), api("/api/registro")]);
-    dados = c; opinioes = o.itens || [];
+    const [c, o, r, tk] = await Promise.all([api("/api/clientes"), api("/api/opinioes"), api("/api/registro"), api("/api/tickets").catch(() => ({itens:[]}))]);
+    dados = c; opinioes = o.itens || []; tickets = tk.itens || []; renderTickets();
     $("googleBox").hidden = !!c.google_web;
     renderTiles(); renderClientes(); renderOpinioes(); renderRegistro(r.itens || []);
   }catch(e){ if ($("app").hidden === false) toast(e.message); }

@@ -21,7 +21,7 @@
 #   bash clientes.sh migrar-ultra [apelido]                           passa o painel antigo do Ultra (/opt/youtube-mcp) a ser um cliente
 #                                                                     (padrão: ultra), com cortesia; mesmo site, senha, dados e conector
 #   bash clientes.sh desfazer-migracao [apelido]                      volta o Ultra para o painel antigo (se algo der errado)
-#   (o painel ADM usa também: json, opinioes-json, info, google-web)
+#   (o painel ADM usa também: json, opinioes-json, tickets-json, ticket, info, google-web)
 #
 # <apelido>: letras minúsculas, números e hífen (ex.: contabil-silva). <dominio>: ex.: silva.seudominio.com.br
 # Antes do primeiro cliente: crie no Google Cloud um "ID do cliente OAuth" do tipo **Aplicativo da Web**
@@ -394,6 +394,55 @@ for p in glob.glob(sys.argv[1] + "/*/dados/opinioes.json"):
         pass
 out.sort(key=lambda o: o.get("em", ""), reverse=True)
 print(json.dumps(out[:500], ensure_ascii=False))
+PY
+  ;;
+tickets-json)  # chamados de suporte de todos os clientes
+  python3 - "$BASE" <<'PY'
+import json, os, sys, glob
+out = []
+for p in glob.glob(sys.argv[1] + "/*/dados/tickets.json"):
+    ap = os.path.basename(os.path.dirname(os.path.dirname(p)))
+    try:
+        for t in json.load(open(p, encoding="utf-8")):
+            out.append({**t, "cliente": ap})
+    except Exception:
+        pass
+out.sort(key=lambda t: (t.get("status") == "fechado", t.get("atualizado_em", "")), reverse=False)
+abertos = [t for t in out if t.get("status") != "fechado"]; fechados = [t for t in out if t.get("status") == "fechado"]
+abertos.sort(key=lambda t: t.get("atualizado_em", ""), reverse=True); fechados.sort(key=lambda t: t.get("atualizado_em", ""), reverse=True)
+print(json.dumps(abertos + fechados[:200], ensure_ascii=False))
+PY
+  ;;
+ticket)  # ticket <apelido> <id> responder|fechar|reabrir [texto em base64]   (usado pelo painel ADM)
+  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
+  [[ "${3:-}" =~ ^[a-f0-9]{16}$ ]] || { echo "Chamado inválido."; exit 1; }
+  [[ "${4:-}" =~ ^(responder|fechar|reabrir)$ ]] || { echo "Ação inválida."; exit 1; }
+  python3 - "$BASE/$2/dados" "$3" "$4" "${5:-}" <<'PY'
+import base64, datetime as dt, fcntl, json, os, sys
+pasta, id_, acao, b64 = sys.argv[1:5]
+texto = base64.b64decode(b64.encode()).decode("utf-8").strip()[:4000] if b64 else ""
+if acao == "responder" and not texto:
+    sys.exit("Escreva a resposta.")
+arq = os.path.join(pasta, "tickets.json")
+st = os.stat(pasta)
+with open(os.path.join(pasta, ".trava"), "a") as tv:  # mesma trava do painel do cliente
+    fcntl.flock(tv, fcntl.LOCK_EX)
+    l = json.load(open(arq, encoding="utf-8"))
+    agora = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    t = next((x for x in l if x.get("id") == id_), None)
+    if not t:
+        sys.exit("Chamado não encontrado.")
+    if acao == "responder":
+        t["msgs"].append({"de": "suporte", "autor": "Suporte", "texto": texto, "em": agora}); t["status"] = "respondido"
+    else:
+        t["status"] = "fechado" if acao == "fechar" else "aberto"
+    t["atualizado_em"] = agora
+    tmp = arq + ".adm.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(l, f, ensure_ascii=False)
+    os.chown(tmp, st.st_uid, st.st_gid); os.chmod(tmp, 0o600)
+    os.replace(tmp, arq)
+print(json.dumps({"ok": True, "item": t}, ensure_ascii=False))
 PY
   ;;
 info)  # senha comum e URL do conector (o ADM mostra só quando pedem)

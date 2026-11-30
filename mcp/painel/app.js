@@ -196,11 +196,13 @@ const SECOES_YT = [
   {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["gerenciar","Meus vídeos"],["agendar","Agendados"],["upload","Enviar vídeo"]]},
   {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"],["atividade","Atividade"]]},
   {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
+  {id:"ajuda", label:"Ajuda", abas:[["suporte","Suporte"]]},
 ];
 const SECOES_IG = [
   {id:"numeros", label:"Números", abas:[["ig_geral","Visão geral"],["ig_posts","Posts",1],["ig_publico","Público",1]]},
   {id:"conversas", label:"Conversas", abas:[["ig_coment","Comentários"],["recados","Recados"],["atividade","Atividade"]]},
   {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
+  {id:"ajuda", label:"Ajuda", abas:[["suporte","Suporte"]]},
 ];
 const secoes = () => S.plat === "ig" ? SECOES_IG : SECOES_YT;
 const INICIO = {yt:"geral", ig:"ig_geral"};
@@ -219,29 +221,37 @@ function botaoAba(label, ativo, comPonto, onclick){
   if (comPonto){ const d = document.createElement("span"); d.className = "dot"; d.title = "Recado novo"; b.appendChild(d); }
   b.onclick = onclick; return b;
 }
+const ICONES = {
+  geral:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', videos:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5l4.5 2.5-4.5 2.5z"/>',
+  audiencia:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11a3 3 0 1 0 0-6M21 20c0-2.8-1.7-5-4-5.7"/>',
+  retencao:'<path d="M3 5c4 0 5 3 9 6s6 6 9 6"/><path d="M3 20h18"/>', recs:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  antes:'<path d="M9 11l2 2 4-4"/><rect x="4" y="3" width="16" height="18" rx="3"/>', gerenciar:'<path d="M4 6h16M4 12h16M4 18h10"/>',
+  agendar:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>', upload:'<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
+  comentarios:'<path d="M4 5h16v11H9l-5 4z"/>', recados:'<path d="M4 4h16v16H4z"/><path d="M4 9h16"/>', atividade:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  chat:'<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>', suporte:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6M12 17h.01"/>',
+  ig_geral:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>', ig_posts:'<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
+  ig_publico:'<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 11a3 3 0 1 0 0-6M21 20c0-2.8-1.7-5-4-5.7"/>', ig_coment:'<path d="M4 5h16v11H9l-5 4z"/>',
+};
+function nomeAba(id){ for (const sec of secoes()) for (const a of sec.abas) if (a[0] === id) return a[1]; return ""; }
 function renderTabs(){
   if (!secoes().some(s => abasVisiveis(s).some(a => a[0] === S.tab))) S.tab = INICIO[S.plat];
-  const atual = secaoDa(S.tab);
   const nav = $("tabs"); nav.textContent = "";
   for (const sec of secoes()){
-    const ponto = sec.id === "conversas" && rcUnread && S.tab !== "recados";
-    nav.appendChild(botaoAba(sec.label, sec === atual, ponto, () => {
-      const vis = abasVisiveis(sec);
-      irPara(vis.some(a => a[0] === ultimaAba[S.plat + sec.id]) ? ultimaAba[S.plat + sec.id] : vis[0][0]);
-    }));
+    const vis = abasVisiveis(sec); if (!vis.length) continue;
+    const g = el("div","grupo"); g.appendChild(el("span","grupo-tit", sec.label));
+    for (const [id, label] of vis){
+      const b = document.createElement("button"); b.type = "button";
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (ICONES[id] || ICONES.geral) + "</svg>";
+      b.appendChild(el("span","", label));
+      if (id === S.tab) b.setAttribute("aria-current","page");
+      if (id === "recados" && rcUnread && S.tab !== "recados"){ const d = el("span","dot"); d.title = "Recado novo"; b.appendChild(d); }
+      if (id === "suporte" && typeof supTemNovo === "function" && supTemNovo()){ const d = el("span","dot"); d.title = "Resposta nova do suporte"; b.appendChild(d); }
+      b.onclick = () => { irPara(id); fecharMenu(); window.scrollTo({top:0}); };
+      g.appendChild(b);
+    }
+    nav.appendChild(g);
   }
-  const sub = $("subtabs"); sub.textContent = "";
-  const vis = abasVisiveis(atual);
-  sub.hidden = vis.length < 2;
-  for (const [id, label] of vis){
-    sub.appendChild(botaoAba(label, id === S.tab, id === "recados" && rcUnread && S.tab !== "recados", () => irPara(id)));
-  }
-  // Só rola a barra de subabas na horizontal; scrollIntoView rolava a página inteira para o topo
-  const ativo = sub.querySelector('[aria-selected="true"]');
-  if (ativo && sub.scrollWidth > sub.clientWidth){
-    const x = ativo.offsetLeft - sub.offsetLeft;
-    if (x < sub.scrollLeft || x + ativo.offsetWidth > sub.scrollLeft + sub.clientWidth) sub.scrollLeft = Math.max(0, x - 8);
-  }
+  $("tituloAba").textContent = nomeAba(S.tab);
   document.querySelectorAll("section[data-tab]").forEach(s => { s.hidden = s.dataset.tab !== S.tab; });
   document.querySelectorAll("#plat button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.plat === S.plat)));
   document.documentElement.dataset.plat = S.plat;
@@ -1837,6 +1847,7 @@ function render(){
   if (S.tab === "gerenciar") renderGerenciar();
   if (S.tab === "atividade") renderAtividade();
   if (S.tab.startsWith("ig_")) renderInstagram();
+  if (S.tab === "suporte") renderSuporte();
 }
 
 // ---------- atividade (registro de ações) ----------
@@ -2040,11 +2051,24 @@ $("senhaForm").addEventListener("submit", async (e) => {
 });
 function marcarWho(){
   if (!euInfo) return;
-  $("who").textContent = euInfo.nome + (euInfo.senha_propria ? "" : " · criar senha");
-  $("who").title = euInfo.senha_propria ? "Trocar minha senha" : "Criar uma senha só sua";
+  $("who").textContent = euInfo.senha_propria ? "Trocar minha senha" : "Criar uma senha só minha";
+  $("avatarLetra").textContent = (String(euInfo.nome || "?").trim().charAt(0) || "?").toUpperCase();
+  $("avatarBtn").title = euInfo.nome || "Minha conta";
+  $("contaNome").textContent = euInfo.nome || "";
+  $("contaPainel").textContent = euInfo.painel || "";
 }
+// ---------- menu lateral (gaveta no celular) e menu da conta ----------
+function fecharMenu(){ $("side").classList.remove("aberto"); $("sideFundo").hidden = true; $("menuBtn").setAttribute("aria-expanded","false"); }
+$("menuBtn").onclick = () => { $("side").classList.add("aberto"); $("sideFundo").hidden = false; $("menuBtn").setAttribute("aria-expanded","true"); const b = $("tabs").querySelector('[aria-current="page"]') || $("sideFechar"); setTimeout(() => b.focus(), 50); };
+$("sideFechar").onclick = fecharMenu; $("sideFundo").onclick = fecharMenu;
+function fecharConta(){ $("contaMenu").hidden = true; $("avatarBtn").setAttribute("aria-expanded","false"); }
+$("avatarBtn").onclick = (e) => { e.stopPropagation(); const abre = $("contaMenu").hidden; $("contaMenu").hidden = !abre; $("avatarBtn").setAttribute("aria-expanded", String(abre)); if (abre){ const b = $("contaMenu").querySelector("button:not([hidden])"); if (b) b.focus(); } };
+$("contaMenu").addEventListener("click", (e) => { if (e.target.closest("button")) fecharConta(); });
+document.addEventListener("click", (e) => { if (!$("contaMenu").hidden && !e.target.closest(".conta")) fecharConta(); });
+document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("contaMenu").hidden){ fecharConta(); $("avatarBtn").focus(); } if ($("side").classList.contains("aberto")){ fecharMenu(); $("menuBtn").focus(); } });
+$("suporteBtn").onclick = () => irPara("suporte");
 function start(me){
-  euInfo = me; marcarWho(); renderGoogle(); renderTeste(); marcaPlataforma();
+  euInfo = me; marcarWho(); renderGoogle(); renderTeste(); marcaPlataforma(); loadSuporte();
   aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
   if (me.teste && me.teste.acabou) return;  // teste terminou: não busca dados
   if (started){ loadAll(false); return; }
@@ -2469,7 +2493,7 @@ function abrirKit(){
   kitBuscar(); setTimeout(() => $("kitFechar").focus(), 30);
 }
 function fecharKit(){ $("kitBox").hidden = true; document.body.classList.remove("kit-aberto"); $("kitBtn").focus(); }
-$("kitBtn").onclick = abrirKit;
+$("kitBtn").onclick = abrirKit; $("kitMenuBtn").onclick = abrirKit;
 $("kitFechar").onclick = fecharKit;
 $("kitDias").onchange = () => { store.set("bc.kit.dias", $("kitDias").value); kitBuscar(); };
 $("kitYt").onchange = $("kitIg").onchange = kitRender;
@@ -2496,6 +2520,76 @@ function igVoltou(d){
   }, () => {});
 }
 try{ new BroadcastChannel("bc-ig").onmessage = (ev) => igVoltou(ev.data); }catch(_){}
+// ---------- suporte (chamados) ----------
+let SUP = {itens:null, contato:"", err:null, aberto:null};
+const SUP_ST = {aberto:["Aguardando o suporte","warn"], respondido:["Respondido",""], fechado:["Fechado","neutral"]};
+let supVistos = {}; try{ supVistos = JSON.parse(store.get("bc.sup.vistos","{}")) || {}; }catch(_){}
+const supNovo = (t) => t.status === "respondido" && (supVistos[t.id] || "") < (t.atualizado_em || "");
+function supTemNovo(){ return (SUP.itens || []).some(supNovo); }
+function supMarcar(){
+  const novo = supTemNovo();
+  const av = $("avatarBtn"); let d = av.querySelector(".dot"); if (novo && !d){ d = el("span","dot"); av.appendChild(d); } else if (!novo && d) d.remove();
+  const sb = $("suporteBtn"); sb.textContent = "Suporte"; if (novo) sb.appendChild(el("span","dot"));
+}
+async function loadSuporte(){
+  try{ const j = await api("/api/suporte"); SUP.itens = j.itens || []; SUP.contato = j.contato || ""; SUP.err = null; }
+  catch(e){ SUP.err = e; if (!SUP.itens) SUP.itens = []; }
+  supMarcar(); renderTabs(); if (S.tab === "suporte") renderSuporte();
+}
+function renderSuporte(){
+  const box = $("supBox");
+  if (document.activeElement && box.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
+  box.textContent = "";
+  const c = el("div","card");
+  c.innerHTML = '<h2>Fale com o suporte</h2><p class="explain">Dúvida, problema ou ideia: escreva aqui e a resposta aparece nesta tela (e com um ponto vermelho no seu avatar).</p>';
+  const f = el("form","sup-form");
+  const as = document.createElement("input"); as.maxLength = 120; as.placeholder = "Assunto (ex.: os números de ontem não aparecem)"; as.setAttribute("aria-label","Assunto");
+  const tx = document.createElement("textarea"); tx.rows = 4; tx.maxLength = 4000; tx.placeholder = "Conte o que aconteceu ou o que você precisa"; tx.setAttribute("aria-label","Mensagem");
+  const bt = el("button","btn primary","Enviar"); bt.type = "submit"; bt.style.alignSelf = "flex-start";
+  const msg = el("p","explain");
+  f.append(as, tx, bt, msg);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); if (!as.value.trim() || !tx.value.trim()){ msg.textContent = "Escreva o assunto e a mensagem."; return; }
+    bt.disabled = true;
+    try{ const j = await api("/api/suporte", {method:"POST", json:{assunto:as.value, texto:tx.value}}); SUP.aberto = j.item.id; as.value = ""; tx.value = ""; toast("Chamado aberto. Avisamos aqui quando responderem."); document.activeElement.blur(); await loadSuporte(); }
+    catch(err){ msg.textContent = errCopy(err); }
+    finally{ bt.disabled = false; }
+  };
+  c.appendChild(f);
+  if (SUP.contato) c.appendChild(el("p","explain","Urgente? Fale direto: " + SUP.contato));
+  box.appendChild(c);
+  const l = el("div","card"); l.appendChild(el("h2","","Meus chamados"));
+  if (SUP.itens === null) l.appendChild(el("div","empty","Carregando…"));
+  else if (SUP.err && !SUP.itens.length) l.appendChild(el("div","empty", errCopy(SUP.err)));
+  else if (!SUP.itens.length) l.appendChild(el("div","empty","Nenhum chamado ainda."));
+  for (const t of SUP.itens || []){
+    const d = el("div","sup-tk");
+    const cab = el("button","sup-cab"); cab.type = "button"; cab.setAttribute("aria-expanded", String(SUP.aberto === t.id));
+    const [rot, cls] = SUP_ST[t.status] || [t.status, "neutral"];
+    cab.append(el("strong","", t.assunto), el("span","chip " + cls, rot), el("span","explain", new Date(t.atualizado_em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})));
+    if (supNovo(t)) cab.appendChild(el("span","chip bad","Nova resposta"));
+    cab.onclick = () => { SUP.aberto = SUP.aberto === t.id ? null : t.id; if (SUP.aberto){ supVistos[t.id] = t.atualizado_em; store.set("bc.sup.vistos", JSON.stringify(supVistos)); supMarcar(); renderTabs(); } renderSuporte(); };
+    d.appendChild(cab);
+    if (SUP.aberto === t.id){
+      for (const m of t.msgs || []){
+        const b = el("div","sup-msg " + (m.de === "suporte" ? "suporte" : "cliente"));
+        b.append(el("span","muted", (m.de === "suporte" ? "Suporte" : (m.autor || "Você")) + " · " + new Date(m.em).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})), el("p","", m.texto));
+        d.appendChild(b);
+      }
+      const ta = document.createElement("textarea"); ta.rows = 3; ta.maxLength = 4000; ta.placeholder = t.status === "fechado" ? "Escreva para reabrir o chamado" : "Responder"; ta.setAttribute("aria-label","Resposta");
+      const acts = el("div","row"); acts.style.justifyContent = "flex-start"; acts.style.gap = "8px";
+      const env = el("button","btn primary","Enviar"); env.type = "button";
+      const acao = async (a, corpo) => { try{ await api("/api/suporte/" + t.id + (a === "responder" ? "" : "/" + a), {method:"POST", json:corpo || {}}); ta.value = ""; document.activeElement.blur(); await loadSuporte(); }catch(e){ toast(errCopy(e)); } };
+      env.onclick = () => { if (ta.value.trim()) acao("responder", {texto:ta.value}); };
+      acts.appendChild(env);
+      if (t.status !== "fechado"){ const fx = el("button","btn","Resolvido, pode fechar"); fx.type = "button"; fx.onclick = () => acao("fechar"); acts.appendChild(fx); }
+      d.append(ta, acts);
+    }
+    l.appendChild(d);
+  }
+  box.appendChild(l);
+}
+setInterval(() => { if (euInfo && document.visibilityState === "visible") loadSuporte(); }, 120000);
 buildCtas();
 render();
 api("/api/eu").then(start, () => showLogin());
