@@ -128,6 +128,22 @@ Os backups diários incluem os clientes (`/var/backups/youtube-painel/cliente-*.
 
 ---
 
+## G. Instagram (métricas e comentários)
+
+Usa a API oficial da Meta ("Instagram API com login do Instagram"). A conta precisa ser **profissional** (Empresa ou Criador de conteúdo; no app: Configurações → Tipo de conta e ferramentas). Não precisa de página do Facebook.
+
+1. <https://developers.facebook.com/apps> → **Criar app** → caso de uso **Gerenciar mensagens e conteúdo no Instagram** → tipo **Empresa**. Pode ficar em modo de teste (Desenvolvimento).
+2. No app: **Instagram → Configuração da API com login do Instagram**.
+3. **Funções do app → Funções → Adicionar pessoas → Testador do Instagram** e digite a @ da conta. Aceite o convite na conta do Instagram: instagram.com → Configurações → **Apps e sites → Convites de testador**.
+4. Volte em **Configuração da API com login do Instagram → Gerar tokens de acesso → Adicionar conta**, entre com a conta e copie o token.
+5. No site: aba **Instagram** → cole o token → **Salvar token**. O site renova o token sozinho (vale 60 dias e é renovado todo dia em que o painel é usado).
+
+Opcional, botão **Conectar com o Instagram** (em vez de colar token): no mesmo lugar, em "Configurar login comercial do Instagram", cadastre a URL de redirecionamento `https://SEU-DOMINIO/api/instagram/volta` e ponha no `.env` do painel `IG_APP_ID=` e `IG_APP_SECRET=` (o "ID do app do Instagram" e a "Chave secreta do app do Instagram" dessa página). Depois `systemctl restart youtube-painel` (ou rode o atualizar).
+
+Em modo de teste só funcionam contas adicionadas como testadoras. Para clientes conectarem a própria conta, o app precisa passar pela análise da Meta (permissões `instagram_business_basic`, `instagram_business_manage_insights`, `instagram_business_manage_comments`).
+
+Limites da Meta: público (idade, gênero, cidades) só com 100+ seguidores; métricas da conta ficam ~2 anos; seguidores por dia só nos últimos 30 dias; o Instagram não deixa curtir nem fixar comentários pela API.
+
 ## Comandos úteis na VPS
 
 | Para | Comando |
@@ -164,6 +180,8 @@ Os backups diários incluem os clientes (`/var/backups/youtube-painel/cliente-*.
 | `perfil_do_publico` | Idade, gênero, países, cidades (com estado), aparelhos, onde assistem, termos de busca |
 | `agendar_video` | **Altera o canal:** programa um vídeo privado para ir ao ar numa data e hora de Brasília |
 | `editar_video` | **Altera o canal:** muda título, descrição e/ou tags de um vídeo |
+| `ig_resumo`, `ig_posts`, `ig_metricas`, `ig_publico`, `ig_comentarios` | Instagram: conta, posts com alcance/salvamentos/compartilhamentos, métricas do período, público e comentários |
+| `ig_responder_comentario`, `ig_ocultar_comentario`, `ig_apagar_comentario` | **Alteram o Instagram:** responder, ocultar/mostrar e apagar comentários |
 | `videos_no_drive` | Lista os vídeos de uma pasta do Google Drive da conta do canal (nome, tamanho, duração, se parece Short) |
 | `enviar_video` | **Altera o canal:** sobe um vídeo novo de um arquivo do Drive da conta do canal (`drive_id`, sem precisar compartilhar) ou de um **link** público (Drive, Dropbox ou link direto). Entra privado ou programado. Usa a mesma fila e o mesmo limite diário do "Enviar vídeo" do site |
 | `envios_recentes` | Últimos envios (site e Claude), com situação, link do Studio e quantos envios ainda cabem hoje |

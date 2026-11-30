@@ -144,6 +144,7 @@ function inputs(){
 }
 let loadGen = 0;
 function loadAll(fresh){
+  if (fresh && S.tab.startsWith("ig_")) igLoad(true);
   // "Todo o período" começa na data de criação do canal: busca ela antes, se ainda não souber
   if (S.per === "tudo" && !S.criado){
     const gen0 = ++loadGen;
@@ -180,6 +181,7 @@ const SECOES = [
   {id:"numeros", label:"Números", abas:[["geral","Visão geral"],["videos","Vídeos",1],["audiencia","Audiência",1],["retencao","Retenção",1]]},
   {id:"conteudo", label:"Conteúdo", abas:[["recs","Recomendações"],["antes","Antes de postar"],["gerenciar","Meus vídeos"],["agendar","Agendados"],["upload","Enviar vídeo"]]},
   {id:"conversas", label:"Conversas", abas:[["comentarios","Comentários"],["recados","Recados"],["atividade","Atividade"]]},
+  {id:"instagram", label:"Instagram", abas:[["ig_geral","Visão geral"],["ig_posts","Posts"],["ig_publico","Público"],["ig_coment","Comentários"]]},
   {id:"claude", label:"Claude", abas:[["chat","Pergunte ao Claude"]]},
 ];
 const abasVisiveis = (sec) => sec.abas.filter(a => !a[2] || S.mode === "detalhado");
@@ -566,36 +568,39 @@ function mapaDados(){
   }
   return c;
 }
+// Mapa do Brasil: estados pintados pelo total e uma bolha por cidade. cids: [{nome, uf, lat, lon, v}], ests: [{uf, v, cidades}]
+function desenharMapaBR(box, cids, ests, unidade){
+  if (typeof BR_MAPA === "undefined"){ box.innerHTML = '<div class="empty">Mapa não carregou.</div>'; return; }
+  const M = BR_MAPA, pr = M.proj, NS = "http://www.w3.org/2000/svg";
+  const xy = (lat, lon) => [(((lon - pr.lon0) * pr.k) - pr.minx) * pr.s, ((-(lat - pr.lat0)) - pr.miny) * pr.s];
+  const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 " + M.w + " " + M.h); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Mapa do Brasil com " + unidade + " por estado e cidade");
+  const porUF = {}; ests.forEach(e => porUF[e.uf] = e);
+  const maxE = Math.max(1, ...ests.map(e => e.v));
+  for (const u of M.ufs){
+    const p = document.createElementNS(NS, "path"); p.setAttribute("d", u.d); p.setAttribute("class", "uf");
+    const e = porUF[u.uf]; const f = e ? 25 + 75 * Math.sqrt(e.v / maxE) : 0;
+    p.style.fill = e ? "color-mix(in srgb, var(--accent) " + f.toFixed(0) + "%, var(--line))" : "var(--line)";
+    const t = document.createElementNS(NS, "title"); t.textContent = u.nome + (e ? ": " + fmt.format(e.v) + " " + unidade + " em " + e.cidades + (e.cidades > 1 ? " cidades" : " cidade") : ": sem dados");
+    p.appendChild(t); svg.appendChild(p);
+  }
+  const maxC = Math.max(1, ...cids.map(c => c.v));
+  for (const c of cids.filter(c => c.lat != null && c.v > 0).sort((a,b) => b.v - a.v)){
+    const [x, y] = xy(n(c.lat), n(c.lon));
+    const ci = document.createElementNS(NS, "circle"); ci.setAttribute("cx", x.toFixed(1)); ci.setAttribute("cy", y.toFixed(1));
+    ci.setAttribute("r", (3 + 13 * Math.sqrt(c.v / maxC)).toFixed(1)); ci.setAttribute("class", "cid");
+    const t = document.createElementNS(NS, "title"); t.textContent = c.nome + " (" + c.uf + "): " + fmt.format(c.v) + " " + unidade; ci.appendChild(t); svg.appendChild(ci);
+  }
+  box.textContent = ""; box.appendChild(svg);
+}
 function renderMapa(){
   const sel = $("mapaPer"); if (sel.value !== mapaPer) sel.value = mapaPer;
   if (!sel.dataset.ok){ sel.dataset.ok = 1; sel.addEventListener("change", () => { mapaPer = sel.value; store.set("mapaPer", mapaPer); scheduleRender(); }); }
   const {st, P, err} = mapaDados(); const dados = P && !Array.isArray(P) ? P : {};
   const cids = asArr(dados.cidades).filter(c => n(c.views) > 0);
   const ests = asArr(dados.estados_pelas_cidades);
-  const box = $("mapaBR");
-  if (typeof BR_MAPA === "undefined"){ box.innerHTML = '<div class="empty">Mapa não carregou.</div>'; return; }
-  const M = BR_MAPA, pr = M.proj, NS = "http://www.w3.org/2000/svg";
-  const xy = (lat, lon) => [(((lon - pr.lon0) * pr.k) - pr.minx) * pr.s, ((-(lat - pr.lat0)) - pr.miny) * pr.s];
-  const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 " + M.w + " " + M.h); svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Mapa do Brasil com as views por estado e cidade");
-  const porUF = {}; ests.forEach(e => porUF[e.uf] = e);
-  const maxE = Math.max(1, ...ests.map(e => n(e.views)));
+  desenharMapaBR($("mapaBR"), cids.map(c => ({nome:c.city, uf:c.uf, lat:c.lat, lon:c.lon, v:n(c.views)})), ests.map(e => ({uf:e.uf, v:n(e.views), cidades:e.cidades})), "views");
   const tot = cids.reduce((a,c) => a + n(c.views), 0) || 1;
-  for (const u of M.ufs){
-    const p = document.createElementNS(NS, "path"); p.setAttribute("d", u.d); p.setAttribute("class", "uf");
-    const e = porUF[u.uf]; const f = e ? 25 + 75 * Math.sqrt(n(e.views) / maxE) : 0;
-    p.style.fill = e ? "color-mix(in srgb, var(--accent) " + f.toFixed(0) + "%, var(--line))" : "var(--line)";
-    const t = document.createElementNS(NS, "title"); t.textContent = u.nome + (e ? ": " + fmt.format(n(e.views)) + " views em " + e.cidades + (e.cidades > 1 ? " cidades" : " cidade") : ": sem views registradas");
-    p.appendChild(t); svg.appendChild(p);
-  }
-  const maxC = Math.max(1, ...cids.map(c => n(c.views)));
-  for (const c of cids.filter(c => c.lat != null).sort((a,b) => n(b.views) - n(a.views))){
-    const [x, y] = xy(n(c.lat), n(c.lon));
-    const ci = document.createElementNS(NS, "circle"); ci.setAttribute("cx", x.toFixed(1)); ci.setAttribute("cy", y.toFixed(1));
-    ci.setAttribute("r", (3 + 13 * Math.sqrt(n(c.views) / maxC)).toFixed(1)); ci.setAttribute("class", "cid");
-    const t = document.createElementNS(NS, "title"); t.textContent = c.city + " (" + c.uf + "): " + fmt.format(n(c.views)) + " views"; ci.appendChild(t); svg.appendChild(ci);
-  }
-  box.textContent = ""; box.appendChild(svg);
   const vazio = (id, msg) => { $(id).className = ""; $(id).innerHTML = '<div class="empty"></div>'; $(id).firstChild.textContent = msg; };
   if (st === "loading" && !P){ vazio("estados", "Carregando…"); vazio("cidades", "Carregando…"); return; }
   if (st === "error" && !P){ vazio("estados", errCopy(err)); $("cidades").textContent = ""; return; }
@@ -1783,6 +1788,7 @@ function render(){
   if (S.tab === "comentarios" && !document.querySelector("#cmDetail textarea:focus")) renderComentarios();
   if (S.tab === "gerenciar") renderGerenciar();
   if (S.tab === "atividade") renderAtividade();
+  if (S.tab.startsWith("ig_")) renderInstagram();
 }
 
 // ---------- atividade (registro de ações) ----------
@@ -1962,6 +1968,228 @@ function start(me){
   setInterval(() => { if (!document.hidden) loadRecados(); }, 15000);
   setInterval(() => { if (!document.hidden && S.tab === "comentarios") loadComentarios(false); }, 60000);
 }
+// ---------- Instagram (API oficial da Meta) ----------
+const IG_TABS = ["ig_geral","ig_posts","ig_publico","ig_coment"];
+const IG = {resumo:null, metricas:null, posts:null, publico:null, coment:null, err:{}, carregando:{}, chave:{}};
+let igQuem = store.get("ig.quem","seguidores"), igPer = store.get("ig.per","this_month"), igFiltro = "todos", igDelArm = null, igRespAberta = null;
+const IG_TIPO = {reel:"Reel", carrossel:"Carrossel", foto:"Foto", "vídeo":"Vídeo", story:"Story", post:"Post"};
+const IG_GENERO = {F:"Mulheres", M:"Homens", U:"Não informado"};
+function igInfo(){ return (euInfo && euInfo.instagram) || {conectado:false}; }
+function igCarregar(qual, ferramenta, args, fresco){
+  const chave = ferramenta + JSON.stringify(args || {});
+  if (!fresco && IG.chave[qual] === chave && (IG[qual] || IG.carregando[qual])) return;
+  IG.chave[qual] = chave; IG.carregando[qual] = true; IG.err[qual] = null;
+  const qs = new URLSearchParams(Object.entries(args || {}).map(([a,b]) => [a, String(b)])); if (fresco) qs.set("fresco","1");
+  api("/api/dados/" + ferramenta + "?" + qs).then(j => { if (IG.chave[qual] !== chave) return; IG[qual] = j.dados; IG.carregando[qual] = false; scheduleRender(); },
+    e => { if (IG.chave[qual] !== chave) return; IG.err[qual] = e; IG.carregando[qual] = false; scheduleRender(); });
+}
+function igLoad(fresco){
+  if (!igInfo().conectado) return;
+  const p = periodo();
+  if (S.tab === "ig_geral"){ igCarregar("resumo","ig_resumo",{},fresco); igCarregar("metricas","ig_metricas",{inicio:p.inicio, fim:p.fim},fresco); igCarregar("posts","ig_posts",{limite:30},fresco); }
+  if (S.tab === "ig_posts") igCarregar("posts","ig_posts",{limite:30},fresco);
+  if (S.tab === "ig_publico") igCarregar("publico","ig_publico",{quem:igQuem, periodo:igPer},fresco);
+  if (S.tab === "ig_coment") igCarregar("coment","ig_comentarios",{limite:150},fresco);
+}
+function igEstado(box, qual){
+  if (IG.err[qual] && !IG[qual]){ box.innerHTML = '<div class="card"><p class="msg-erro"></p></div>'; box.querySelector("p").textContent = errCopy(IG.err[qual]); return true; }
+  if (!IG[qual]){ box.innerHTML = '<div class="card"><div class="empty">Carregando dados do Instagram…</div></div>'; return true; }
+  return false;
+}
+function igConectarCard(box){
+  const i = igInfo();
+  box.innerHTML = `<div class="card ig-conectar"><h2>Conectar o Instagram</h2>
+    <p>Precisa ser uma conta <strong>profissional</strong> (Empresa ou Criador de conteúdo). Os dados vêm da API oficial da Meta.</p>
+    ${i.pode_conectar ? '<p><a class="btn primary" href="/api/instagram/conectar">Conectar com o Instagram</a></p><p class="explain">Ou cole um token gerado no painel de desenvolvedor da Meta:</p>' : '<p class="explain">Cole o token gerado no painel de desenvolvedor da Meta (Instagram → Configuração da API com login do Instagram → Gerar token):</p>'}
+    <div class="row ig-token"><input id="igToken" type="password" autocomplete="off" placeholder="Token de acesso (começa com IG…)" aria-label="Token do Instagram"><button class="btn primary" id="igSalvar" type="button">Salvar token</button></div>
+    <p class="explain" id="igMsg"></p></div>`;
+  $("igSalvar").onclick = async () => {
+    const t = $("igToken").value.trim(); if (!t){ $("igMsg").textContent = "Cole o token primeiro."; return; }
+    $("igSalvar").disabled = true; $("igMsg").textContent = "Conferindo com a Meta…";
+    try{ const j = await api("/api/instagram/token", {method:"POST", json:{token:t}}); euInfo.instagram = j.instagram; toast("Instagram conectado: @" + (j.instagram.usuario || "")); igLoad(true); render(); }
+    catch(e){ $("igMsg").textContent = errCopy(e); }
+    finally{ const b = $("igSalvar"); if (b) b.disabled = false; }
+  };
+}
+function igLinhaConta(){
+  const i = igInfo();
+  const d = el("div","row ig-conta");
+  const t = el("span","explain", "Conectado como @" + (i.usuario || "?") + (i.autor ? " por " + i.autor : "") + (i.vence ? " · o acesso renova sozinho (vence " + i.vence + " se ninguém abrir o painel)" : ""));
+  const b = el("button","btn sm","Desconectar"); b.type = "button";
+  b.onclick = async () => {
+    if (b.dataset.arm !== "1"){ b.dataset.arm = "1"; b.textContent = "Desconectar mesmo?"; setTimeout(() => { b.dataset.arm = ""; b.textContent = "Desconectar"; }, 4000); return; }
+    try{ const j = await api("/api/instagram/desconectar", {method:"POST", json:{}}); euInfo.instagram = j.instagram; Object.assign(IG, {resumo:null, metricas:null, posts:null, publico:null, coment:null, chave:{}}); render(); }
+    catch(e){ toast(errCopy(e)); }
+  };
+  d.append(t, b); return d;
+}
+function igData(iso){ return iso ? new Date(iso).toLocaleDateString("pt-BR", {day:"2-digit", month:"2-digit", year:"2-digit"}) : "—"; }
+const igNum = (v) => v == null ? "—" : fmt.format(n(v));
+function igRenderGeral(box){
+  if (igEstado(box, "metricas")) return;
+  const r = IG.resumo && !Array.isArray(IG.resumo) ? IG.resumo : {};
+  const m = IG.metricas || {}, t = m.totais || {};
+  box.textContent = "";
+  box.appendChild(igLinhaConta());
+  const k = el("div","grid kpis");
+  k.append(kpi("Seguidores", igNum(r.followers_count), "@" + (r.username || "")),
+    kpi("Visualizações", igNum(t.views), "no período"),
+    kpi("Contas alcançadas", igNum(t.reach), m.alcance_somado_de_janelas ? "soma de janelas de 30 dias" : "pessoas diferentes"),
+    kpi("Interações", igNum(t.total_interactions), igNum(t.accounts_engaged) + " contas engajadas"),
+    kpi("Curtidas", igNum(t.likes), igNum(t.comments) + " comentários"),
+    kpi("Salvamentos", igNum(t.saves), igNum(t.shares) + " compartilhamentos"));
+  if (t.seguiram != null) k.append(kpi("Novos seguidores", igNum(t.seguiram), igNum(t.deixaram_de_seguir) + " deixaram de seguir"));
+  if (t.profile_links_taps != null) k.append(kpi("Toques em links", igNum(t.profile_links_taps), "da bio e botões do perfil"));
+  box.appendChild(k);
+  const dias = asArr(m.por_dia);
+  const c = el("div","card"); c.innerHTML = '<div class="row"><h2>Alcance por dia</h2><span class="explain">Contas diferentes que viram algo seu no dia</span></div><div class="chart"></div>';
+  box.appendChild(c);
+  barChart(c.querySelector(".chart"), dias.map(d => d.dia), [{name:"alcance", values: dias.map(d => n(d.alcance))}], {h:190, xfmt: shortDate, label:"Alcance"});
+  const ps = asArr(IG.posts).filter(p => p.alcance != null).sort((a,b) => n(b.alcance) - n(a.alcance)).slice(0,5);
+  const c2 = el("div","card"); c2.innerHTML = '<div class="row"><h2>Posts que mais alcançaram</h2><span class="explain">Entre os 30 mais recentes</span></div>';
+  if (!IG.posts) c2.appendChild(el("div","empty","Carregando posts…"));
+  else if (!ps.length) c2.appendChild(el("div","empty","Nenhum post com métricas ainda."));
+  else { const l = el("div","ig-top"); ps.forEach(p => l.appendChild(igPostLinha(p))); c2.appendChild(l); }
+  box.appendChild(c2);
+}
+function igMini(url){ const i = document.createElement("img"); i.alt = ""; i.loading = "lazy"; i.referrerPolicy = "no-referrer"; if (typeof url === "string" && url.startsWith("https://")) i.src = url; return i; }
+function igPostLinha(p){
+  const a = el("a","ig-post"); if (typeof p.link === "string" && p.link.startsWith("https://")){ a.href = p.link; a.target = "_blank"; a.rel = "noopener"; }
+  a.appendChild(igMini(p.miniatura));
+  const t = el("div","ig-post-txt");
+  t.append(el("span","cm-vid", (IG_TIPO[p.tipo] || p.tipo) + " · " + igData(p.publicado)), el("span","ig-leg", (p.legenda || "(sem legenda)").split("\n")[0]));
+  t.appendChild(el("span","ig-nums", igNum(p.alcance) + " alcance · " + igNum(p.visualizacoes) + " visualizações · " + igNum(p.curtidas) + " curtidas · " + igNum(p.salvamentos) + " salvos · " + igNum(p.compartilhamentos) + " compart."));
+  a.appendChild(t); return a;
+}
+let igSort = "publicado", igDir = -1;
+function igRenderPosts(box){
+  if (igEstado(box, "posts")) return;
+  box.textContent = "";
+  const cols = [["publicado","Data"],["tipo","Tipo"],["legenda","Post"],["alcance","Alcance"],["visualizacoes","Visualiz."],["curtidas","Curtidas"],["comentarios","Coment."],["salvamentos","Salvos"],["compartilhamentos","Compart."],["seguiram","Seguiram"],["tempo_medio_s","Tempo médio"]];
+  const lista = asArr(IG.posts).slice().sort((a,b) => { const x = a[igSort], y = b[igSort]; return (typeof x === "string" || typeof y === "string" ? String(x||"").localeCompare(String(y||"")) : n(x) - n(y)) * igDir; });
+  const w = el("div","tablewrap"); const tb = el("table"); const th = el("thead"); const tr = el("tr");
+  for (const [k, rot] of cols){ const h = el("th", k === "legenda" || k === "tipo" ? "" : "num", rot + (igSort === k ? (igDir < 0 ? " ↓" : " ↑") : "")); h.style.cursor = "pointer"; h.onclick = () => { if (igSort === k) igDir = -igDir; else { igSort = k; igDir = -1; } render(); }; tr.appendChild(h); }
+  th.appendChild(tr); tb.appendChild(th); const body = el("tbody");
+  for (const p of lista){
+    const r = el("tr");
+    r.appendChild(el("td","", igData(p.publicado))); r.appendChild(el("td","", IG_TIPO[p.tipo] || p.tipo));
+    const td = el("td","ig-cel"); td.appendChild(igMini(p.miniatura));
+    const a = el("a","", (p.legenda || "(sem legenda)").split("\n")[0].slice(0,80)); if (typeof p.link === "string" && p.link.startsWith("https://")){ a.href = p.link; a.target = "_blank"; a.rel = "noopener"; }
+    td.appendChild(a); r.appendChild(td);
+    for (const k of ["alcance","visualizacoes","curtidas","comentarios","salvamentos","compartilhamentos","seguiram"]) r.appendChild(el("td","num", igNum(p[k])));
+    r.appendChild(el("td","num", p.tempo_medio_s == null ? "—" : fmt1.format(p.tempo_medio_s) + "s"));
+    body.appendChild(r);
+  }
+  tb.appendChild(body); w.appendChild(tb);
+  const c = el("div","card"); c.innerHTML = '<div class="row"><h2>Posts recentes</h2><span class="explain">Clique no título da coluna para ordenar</span></div>'; c.appendChild(w);
+  c.appendChild(el("p","explain","Alcance = contas diferentes que viram. Visualizações contam repetições. Salvamentos e compartilhamentos são os sinais que mais ajudam um post a ser mostrado para mais gente."));
+  box.appendChild(c);
+}
+function igRenderPublico(box){
+  box.textContent = "";
+  const ctl = el("div","row");
+  const s1 = document.createElement("select"); s1.setAttribute("aria-label","Quem");
+  [["seguidores","Seguidores"],["engajados","Quem interagiu"],["alcancados","Quem foi alcançado"]].forEach(([v,t]) => { const o = el("option","",t); o.value = v; s1.appendChild(o); }); s1.value = igQuem;
+  const s2 = document.createElement("select"); s2.setAttribute("aria-label","Período");
+  [["this_month","Último mês"],["this_week","Última semana"]].forEach(([v,t]) => { const o = el("option","",t); o.value = v; s2.appendChild(o); }); s2.value = igPer;
+  s1.onchange = () => { igQuem = s1.value; store.set("ig.quem", igQuem); igLoad(false); render(); };
+  s2.onchange = () => { igPer = s2.value; store.set("ig.per", igPer); igLoad(false); render(); };
+  const sel = el("div","row"); sel.append(s1, s2); ctl.append(el("h2","","Público do Instagram"), sel); box.appendChild(ctl);
+  const corpo = el("div","grid"); box.appendChild(corpo);
+  if (igEstado(corpo, "publico")) return;
+  const P = IG.publico || {};
+  const lista = (k) => asArr(P[k]).map(r => ({...r, v:n(r.contas)})).filter(r => r.v > 0);
+  const pctF = (arr) => { const t = arr.reduce((a,x) => a+x.v, 0) || 1; return it => fmt.format(it.v) + " · " + fmt1.format(it.v/t*100) + "%"; };
+  const card = (titulo, itens, f, vazio) => { const c = el("div","card"); c.appendChild(el("h2","",titulo)); const d = el("div"); c.appendChild(d); itens.length ? hbars(d, itens, f) : d.appendChild(el("div","empty", vazio)); return c; };
+  const sem = P.aviso || "Sem dados para este recorte.";
+  const g2 = el("div","grid two");
+  const gen = lista("gender").map(r => ({label: IG_GENERO[r.valor] || r.valor, v:r.v}));
+  const age = lista("age").sort((a,b) => String(a.valor).localeCompare(String(b.valor))).map(r => ({label: r.valor, v:r.v}));
+  g2.append(card("Gênero", gen, pctF(gen), sem), card("Idade", age, pctF(age), sem));
+  corpo.appendChild(g2);
+  const cids = lista("city");
+  const mc = el("div","card"); mc.innerHTML = '<h2>Mapa</h2><div class="mapa-wrap"><div class="mapa"></div><div><h3>Estados</h3><div class="ig-est"></div><h3>Cidades</h3><div class="ig-cid"></div></div></div><p class="explain">A Meta manda a cidade com o estado; o mapa liga cada uma à tabela de municípios do IBGE. Só entram as cidades com mais contas (a Meta corta as menores).</p>';
+  corpo.appendChild(mc);
+  const porUF = {}; cids.forEach(c => { if (!c.uf) return; const e = porUF[c.uf] = porUF[c.uf] || {uf:c.uf, v:0, cidades:0}; e.v += c.v; e.cidades++; });
+  const ests = Object.values(porUF).sort((a,b) => b.v - a.v);
+  desenharMapaBR(mc.querySelector(".mapa"), cids.map(c => ({nome:c.cidade || c.valor, uf:c.uf, lat:c.lat, lon:c.lon, v:c.v})), ests, "contas");
+  const nomeUF = (uf) => { const u = (typeof BR_MAPA !== "undefined" ? BR_MAPA.ufs : []).find(x => x.uf === uf); return u ? u.nome : uf; };
+  const ei = ests.map(e => ({label:nomeUF(e.uf), v:e.v})), ci = cids.slice(0,15).map(c => ({label:(c.cidade || c.valor) + (c.uf ? " · " + c.uf : ""), v:c.v}));
+  ei.length ? hbars(mc.querySelector(".ig-est"), ei, pctF(ei)) : mc.querySelector(".ig-est").appendChild(el("div","empty", sem));
+  if (ci.length) hbars(mc.querySelector(".ig-cid"), ci, pctF(ci));
+  const regiao = new Intl.DisplayNames(["pt-BR"], {type:"region"});
+  const pais = lista("country").map(r => { let nome = r.valor; try { nome = regiao.of(r.valor) || r.valor; } catch(e){} return {label:nome, v:r.v}; });
+  corpo.appendChild(card("Países", pais.slice(0,10), pctF(pais), sem));
+}
+function igFiltrados(){
+  const l = asArr(IG.coment);
+  if (igFiltro === "sem") return l.filter(c => !c.respondido && !c.meu);
+  if (igFiltro === "ocultos") return l.filter(c => c.oculto);
+  return l;
+}
+async function igAcao(c, tipo, extra){
+  try{
+    if (tipo === "apagar") await api("/api/instagram/comentarios/" + c.id, {method:"DELETE"});
+    else await api("/api/instagram/comentarios/" + c.id + "/" + tipo, {method:"POST", json:extra || {}});
+    toast({responder:"Resposta publicada.", ocultar: extra && extra.oculto === false ? "Comentário visível de novo." : "Comentário oculto.", apagar:"Comentário apagado."}[tipo]);
+    igRespAberta = null; igLoad(true);
+  }catch(e){ toast(errCopy(e)); }
+}
+function igRenderComent(box){
+  box.textContent = "";
+  const topo = el("div","row"); topo.appendChild(el("h2","","Comentários do Instagram"));
+  const seg = el("div","seg"); seg.setAttribute("role","group");
+  [["todos","Todos"],["sem","Sem resposta"],["ocultos","Ocultos"]].forEach(([v,t]) => { const b = el("button","",t); b.type = "button"; b.setAttribute("aria-pressed", String(igFiltro === v)); b.onclick = () => { igFiltro = v; render(); }; seg.appendChild(b); });
+  const at = el("button","btn sm","Atualizar"); at.type = "button"; at.onclick = () => igLoad(true);
+  const dir = el("div","row"); dir.append(seg, at); topo.appendChild(dir); box.appendChild(topo);
+  const corpo = el("div","grid"); box.appendChild(corpo);
+  if (igEstado(corpo, "coment")) return;
+  const lista = igFiltrados();
+  if (!lista.length){ corpo.appendChild(el("div","card empty", igFiltro === "todos" ? "Nenhum comentário nos posts recentes." : "Nada aqui.")); return; }
+  const wrap = el("div","ig-coments"); corpo.appendChild(wrap);
+  for (const c of lista.slice(0,100)){
+    const card = el("div","card ig-c" + (c.oculto ? " ig-oculto" : ""));
+    const head = el("div","cm-head"); head.append(el("strong","","@" + (c.autor || "?")), el("span","cm-vid", igData(c.quando) + (c.oculto ? " · oculto" : "") + (c.respondido ? " · respondido" : "")));
+    card.appendChild(head); card.appendChild(el("div","cm-text", c.texto));
+    if (c.post_legenda || c.post_link){ const a = el("a","cm-vid", "No post: " + (c.post_legenda || "ver post").split("\n")[0]); if (typeof c.post_link === "string" && c.post_link.startsWith("https://")){ a.href = c.post_link; a.target = "_blank"; a.rel = "noopener"; } card.appendChild(a); }
+    for (const r of asArr(c.respostas)){ const d = el("div","cm-c reply"); d.append(el("strong","","@" + (r.autor || "?")), el("span","cm-text", r.texto)); card.appendChild(d); }
+    const acts = el("div","row ig-acts");
+    if (!c.meu){
+      const br = el("button","btn sm","Responder"); br.type = "button"; br.onclick = () => { igRespAberta = igRespAberta === c.id ? null : c.id; render(); };
+      acts.appendChild(br);
+    }
+    const bo = el("button","btn sm", c.oculto ? "Mostrar" : "Ocultar"); bo.type = "button"; bo.onclick = () => igAcao(c, "ocultar", {oculto: !c.oculto});
+    const bd = el("button","btn sm", igDelArm === c.id ? "Apagar de vez?" : "Apagar"); bd.type = "button";
+    if (igDelArm === c.id) bd.classList.add("danger");
+    bd.onclick = () => { if (igDelArm !== c.id){ igDelArm = c.id; render(); setTimeout(() => { if (igDelArm === c.id){ igDelArm = null; render(); } }, 4000); return; } igDelArm = null; igAcao(c, "apagar"); };
+    acts.append(bo, bd); card.appendChild(acts);
+    if (igRespAberta === c.id){
+      const f = el("div","ig-resp"); const ta = document.createElement("textarea"); ta.rows = 3; ta.maxLength = 2200; ta.placeholder = "Sua resposta (aparece para todos)"; ta.id = "igResp";
+      const env = el("button","btn primary sm","Publicar resposta"); env.type = "button";
+      env.onclick = () => { const t = ta.value.trim(); if (!t) return; env.disabled = true; igAcao(c, "responder", {texto: "@" + c.autor + " " + t}); };
+      f.append(ta, env); card.appendChild(f); setTimeout(() => { const x = $("igResp"); if (x && document.activeElement !== x) x.focus(); }, 30);
+    }
+    wrap.appendChild(card);
+  }
+}
+function renderInstagram(){
+  const box = $("ig_" + S.tab.slice(3) + "_box"); if (!box) return;
+  if (!igInfo().conectado){ igConectarCard(box); return; }
+  if (document.activeElement && document.activeElement.id === "igResp") return;  // não apaga o que a pessoa está digitando
+  igLoad(false);
+  if (S.tab === "ig_geral") igRenderGeral(box);
+  if (S.tab === "ig_posts") igRenderPosts(box);
+  if (S.tab === "ig_publico") igRenderPublico(box);
+  if (S.tab === "ig_coment") igRenderComent(box);
+}
+(() => {
+  const r = new URLSearchParams(location.search).get("instagram");
+  if (!r) return;
+  const msg = {ok:"Instagram conectado!", cancelado:"Conexão com o Instagram cancelada.", erro:"Não deu para conectar o Instagram. Tente de novo ou cole o token."}[r];
+  history.replaceState(null, "", location.pathname);
+  if (r === "ok"){ S.tab = "ig_geral"; store.set("bc.tab", "ig_geral"); }
+  if (msg) setTimeout(() => toast(msg), 300);
+})();
 buildCtas();
 render();
 api("/api/eu").then(start, () => showLogin());

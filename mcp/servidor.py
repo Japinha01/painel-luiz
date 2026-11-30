@@ -28,7 +28,9 @@ mcp = MCPServer(
         "antes de chamar, confirme com o usuário o vídeo (título) e o que vai mudar. Para enviar vídeo: ache o arquivo com "
         "videos_no_drive (pasta do Drive da conta do canal) e passe o drive_id ao enviar_video; ou passe um link público em url. Datas no formato AAAA-MM-DD; horários de Brasília. "
         "Impressões e CTR de miniatura NÃO existem na YouTube Analytics API: para isso use o CSV do Studio. "
-        "Resultados de testes A/B (Testar e comparar) também só aparecem no Studio."
+        "Resultados de testes A/B (Testar e comparar) também só aparecem no Studio. "
+        "Instagram: ferramentas ig_* (conta profissional conectada no site). ig_responder_comentario, ig_ocultar_comentario e "
+        "ig_apagar_comentario ALTERAM a conta: mostre o comentário e o texto e confirme antes."
     ),
 )
 _yt: YouTube | None = None
@@ -733,6 +735,65 @@ def _limpar_envios_parados():
             arq.unlink(missing_ok=True)
     except Exception as e:  # noqa: BLE001
         print("limpeza de envios:", repr(e), flush=True)
+
+
+# ---------------------------------------------------------------- Instagram (API oficial da Meta)
+import instagram as ig  # noqa: E402
+
+_IG_ESCRITA = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True)
+
+
+@mcp.tool(description="Instagram: dados da conta conectada (usuário, nome, seguidores, seguindo, nº de posts, bio).")
+def ig_resumo() -> dict:
+    return ig.perfil()
+
+
+@mcp.tool(description="Instagram: posts e reels recentes com alcance, visualizações, curtidas, comentários, salvamentos, "
+                      "compartilhamentos, interações, quem seguiu a partir do post e, em reels, o tempo médio assistido.")
+def ig_posts(limite: int = 20) -> list[dict]:
+    return ig.posts_com_metricas(max(1, min(limite, 60)))
+
+
+@mcp.tool(description="Instagram: métricas da conta no período (visualizações, alcance, contas engajadas, interações, curtidas, "
+                      "comentários, salvamentos, compartilhamentos, seguiu/deixou de seguir, toques em links) e alcance por dia. "
+                      "Padrão: últimos 28 dias. A Meta guarda até ~2 anos.")
+def ig_metricas(inicio: str | None = None, fim: str | None = None) -> dict:
+    return ig.metricas_conta(inicio, fim)
+
+
+@mcp.tool(description="Instagram: público por idade, gênero, cidade (com estado) e país. quem: seguidores, engajados ou alcancados; "
+                      "periodo: this_week ou this_month. Só aparece em contas com 100+ seguidores.")
+def ig_publico(quem: str = "seguidores", periodo: str = "this_month") -> dict:
+    if periodo not in ("this_week", "this_month"):
+        periodo = "this_month"
+    return ig.publico(quem, periodo)
+
+
+@mcp.tool(description="Instagram: comentários mais novos dos posts recentes (ou de um post, com post_id), com respostas, "
+                      "se está oculto e se a conta já respondeu. Só leitura.")
+def ig_comentarios(limite: int = 50, post_id: str | None = None) -> list[dict]:
+    return ig.comentarios(max(1, min(limite, 300)), post_id)
+
+
+@mcp.tool(annotations=_IG_ESCRITA, description="Instagram: RESPONDE um comentário em nome da conta (aparece publicamente). "
+                                               "Mostre o texto ao usuário e confirme antes.")
+def ig_responder_comentario(comentario_id: str, texto: str) -> dict:
+    r = ig.responder(comentario_id, texto)
+    return {"ok": True, "resposta_id": r.get("id")}
+
+
+@mcp.tool(annotations=_IG_ESCRITA, description="Instagram: OCULTA (ou mostra de novo, com oculto=false) um comentário. "
+                                               "Oculto, só quem escreveu continua vendo. Confirme antes.")
+def ig_ocultar_comentario(comentario_id: str, oculto: bool = True) -> dict:
+    ig.ocultar(comentario_id, oculto)
+    return {"ok": True, "oculto": oculto}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True),
+          description="Instagram: APAGA um comentário de vez (não dá para desfazer). Confirme com o usuário antes.")
+def ig_apagar_comentario(comentario_id: str) -> dict:
+    ig.apagar(comentario_id)
+    return {"ok": True}
 
 
 if __name__ == "__main__":

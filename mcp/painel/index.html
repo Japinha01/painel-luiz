@@ -99,6 +99,24 @@ nav.subtabs button[aria-selected="true"]{background:var(--accent-soft);border-co
 .mapa .cid{fill:var(--amber);fill-opacity:.75;stroke:var(--panel);stroke-width:1.2}
 .mapa .sigla{font-size:10px;fill:var(--muted);pointer-events:none;text-anchor:middle;font-family:var(--f-mono,monospace)}
 @media (max-width:760px){.mapa-wrap{grid-template-columns:1fr}}
+.btn.danger{border-color:var(--bad);color:var(--bad)}
+.ig-conectar p{margin:0}
+.ig-token{flex-wrap:nowrap}.ig-token input{flex:1;min-width:0}
+.ig-conta{justify-content:space-between}
+.ig-top{display:flex;flex-direction:column;gap:10px}
+.ig-post{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:center;color:inherit;text-decoration:none}
+.ig-post img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:var(--line)}
+.ig-post-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ig-leg{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.ig-nums{font-size:.84rem;color:var(--muted)}
+.ig-cel{display:flex;gap:8px;align-items:center;min-width:220px}
+.ig-cel img{width:36px;height:36px;object-fit:cover;border-radius:6px;background:var(--line);flex:none}
+.ig-coments{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;align-items:start}
+.ig-c{gap:8px}.ig-oculto{opacity:.65}
+.ig-acts{justify-content:flex-start}
+.ig-resp{display:flex;flex-direction:column;gap:8px}
+.ig-resp textarea{width:100%}
+@media (max-width:560px){.ig-token{flex-wrap:wrap}.ig-coments{grid-template-columns:1fr}}
 .empty{color:var(--muted);font-size:.9rem;padding:18px 0;text-align:center}
 
 .hbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;font-size:.9rem}
@@ -571,6 +589,12 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
       <div><a class="btn" href="/api/google/conectar" id="gReconectar">Conectar de novo (ou trocar de canal)</a></div>
     </div>
   </section>
+
+  <!-- INSTAGRAM -->
+  <section data-tab="ig_geral" class="grid" hidden><div id="ig_geral_box" class="grid"></div></section>
+  <section data-tab="ig_posts" class="grid" hidden><div id="ig_posts_box" class="grid"></div></section>
+  <section data-tab="ig_publico" class="grid" hidden><div id="ig_publico_box" class="grid"></div></section>
+  <section data-tab="ig_coment" class="grid" hidden><div id="ig_coment_box" class="grid"></div></section>
 
   <!-- COMENTÁRIOS -->
   <section id="tab-comentarios" data-tab="comentarios" class="grid" hidden>

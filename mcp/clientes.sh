@@ -29,7 +29,7 @@ set -euo pipefail
 BASE=/opt/central
 [[ $EUID -eq 0 ]] || { echo "Rode como root (ou com sudo)."; exit 1; }
 cd "$(dirname "$0")"
-ARQS=(comum.py servidor.py painel_servidor.py cidades_br.json requirements.txt)
+ARQS=(comum.py servidor.py painel_servidor.py instagram.py cidades_br.json requirements.txt)
 
 copiar_codigo() {  # $1 = pasta do cliente
   local app=$1

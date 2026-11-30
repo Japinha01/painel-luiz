@@ -1,0 +1,454 @@
+"""Instagram (API oficial da Meta, "Instagram API com login do Instagram"): métricas e comentários de uma conta profissional.
+
+Conexão guardada em PAINEL_DADOS/conta_instagram.json (pelo site: botão "Conectar Instagram" ou colando o token
+gerado no painel de desenvolvedor da Meta). Também aceita IG_TOKEN no .env.
+O token vale 60 dias; este módulo renova sozinho uma vez por dia (a Meta só deixa renovar token com mais de 24 h).
+"""
+import datetime as dt
+import json
+import os
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from comum import ToolError, _abrir
+
+VERSAO = os.environ.get("IG_VERSAO", "v23.0")
+GRAPH = os.environ.get("IG_GRAPH", f"https://graph.instagram.com/{VERSAO}")  # IG_GRAPH só para testes
+ESCOPOS = "instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_insights"
+ARQ = Path(os.environ.get("PAINEL_DADOS", Path(__file__).parent / "dados")) / "conta_instagram.json"
+FUSO_BR = dt.timezone(dt.timedelta(hours=-3))
+_lock = threading.Lock()
+_falhou_renovar: dict = {}
+
+
+# ---------------------------------------------------------------- conexão e token
+def app_meta() -> dict:
+    """ID e chave do app da Meta (só para o botão Conectar). Sem eles, dá para colar o token."""
+    return {"id": os.environ.get("IG_APP_ID", "").strip(), "segredo": os.environ.get("IG_APP_SECRET", "").strip()}
+
+
+def conta() -> dict:
+    tok_env = os.environ.get("IG_TOKEN", "").strip()
+    try:
+        c = json.loads(ARQ.read_text("utf-8"))
+        # token do .env renovado fica no arquivo; se alguém pôs outro IG_TOKEN no .env, vale o novo
+        if not (c.get("origem") == "env-renovado" and tok_env and c.get("env_token") != tok_env):
+            return c
+    except (OSError, ValueError):
+        pass
+    return {"token": tok_env, "origem": "env", "env_token": tok_env} if tok_env else {}
+
+
+def _gravar(d: dict):
+    ARQ.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ARQ.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
+    os.chmod(tmp, 0o600)
+    tmp.replace(ARQ)
+
+
+def conectado() -> bool:
+    return bool(conta().get("token"))
+
+
+def _token() -> str:
+    c = conta()
+    if not c.get("token"):
+        raise ToolError("O Instagram ainda não está conectado. No site, abra a aba Instagram e clique em Conectar.")
+    agora = time.time()
+    # renova uma vez por dia; a Meta exige token com mais de 24 h e ainda válido
+    ultimo = max(c.get("renovado_em", c.get("criado_em", 0)), _falhou_renovar.get(c["token"], 0))
+    if agora - ultimo > 86400 and c.get("expira_em", agora + 1) > agora:
+        with _lock:
+            try:
+                r = _get_bruto("https://graph.instagram.com/refresh_access_token",
+                               {"grant_type": "ig_refresh_token", "access_token": c["token"]})
+                c.update(token=r["access_token"], renovado_em=agora, expira_em=agora + int(r.get("expires_in", 5184000)))
+                if c.get("origem") == "env":
+                    c.update(origem="env-renovado", criado_em=agora)
+                _gravar(c)
+            except (ToolError, OSError, KeyError) as e:
+                print("instagram: não renovou o token:", e, flush=True)
+                _falhou_renovar[c["token"]] = agora  # tenta de novo amanhã; não trava a leitura
+                if c.get("origem") != "env":
+                    c["renovado_em"] = agora
+                    try:
+                        _gravar(c)
+                    except OSError:
+                        pass
+    return c["token"]
+
+
+def _abrir_ig(req) -> dict:
+    try:
+        return _abrir(req)
+    except ToolError as e:  # comum._abrir fala em "Google"; aqui é a Meta
+        raise ToolError(str(e).replace("Google API", "Instagram").replace("Sem conexão com o Google", "Sem conexão com o Instagram")) from None
+
+
+def _get_bruto(url: str, params: dict) -> dict:
+    return _abrir_ig(urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}"))
+
+
+def _erro_amigavel(e: ToolError) -> ToolError:
+    m = str(e)
+    if any(x in m for x in ("Error validating access token", "Session has expired", "Invalid OAuth access token", "Cannot parse access token")):
+        return ToolError("O acesso ao Instagram venceu ou foi revogado. No site, aba Instagram, conecte de novo.")
+    if "permission" in m.lower() and ("insights" in m.lower() or "comments" in m.lower()):
+        return ToolError("Falta permissão no Instagram (métricas ou comentários). Conecte de novo marcando todas as permissões.")
+    return e
+
+
+def get(caminho: str, params: dict | None = None) -> dict:
+    p = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+    p["access_token"] = _token()
+    try:
+        return _get_bruto(f"{GRAPH}/{caminho.lstrip('/')}", p)
+    except ToolError as e:
+        raise _erro_amigavel(e) from None
+
+
+def enviar(metodo: str, caminho: str, params: dict | None = None) -> dict:
+    p = dict(params or {})
+    p["access_token"] = _token()
+    dados = urllib.parse.urlencode(p).encode()
+    url = f"{GRAPH}/{caminho.lstrip('/')}"
+    if metodo == "DELETE":
+        req = urllib.request.Request(f"{url}?{dados.decode()}", method="DELETE")
+    else:
+        req = urllib.request.Request(url, data=dados, method=metodo, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        return _abrir_ig(req)
+    except ToolError as e:
+        raise _erro_amigavel(e) from None
+
+
+def salvar_token(token: str, autor: str, origem: str, expira_em: float | None = None) -> dict:
+    """Confere o token na Meta, troca por um de 60 dias quando dá, e grava. Devolve o perfil."""
+    token = token.strip()
+    if not token or len(token) > 1000 or any(c.isspace() for c in token):
+        raise ToolError("Token inválido.")
+    app = app_meta()
+    agora = time.time()
+    if expira_em is None and app["segredo"]:
+        try:  # token curto (1 h) vira longo (60 dias); se já for longo, a Meta recusa e seguimos com ele
+            r = _get_bruto("https://graph.instagram.com/access_token",
+                           {"grant_type": "ig_exchange_token", "client_secret": app["segredo"], "access_token": token})
+            token, expira_em = r["access_token"], agora + int(r.get("expires_in", 5184000))
+        except (ToolError, KeyError):
+            pass
+    try:
+        perfil = _get_bruto(f"{GRAPH}/me", {"fields": "user_id,username,name,account_type", "access_token": token})
+    except ToolError as e:
+        raise ToolError(f"A Meta não aceitou esse token: {e}") from None
+    if perfil.get("account_type") not in (None, "BUSINESS", "MEDIA_CREATOR", "CREATOR"):
+        raise ToolError("A conta precisa ser profissional (Empresa ou Criador de conteúdo) no app do Instagram.")
+    _gravar({"token": token, "user_id": perfil.get("user_id") or perfil.get("id"), "username": perfil.get("username"),
+             "nome": perfil.get("name"), "origem": origem, "autor": autor, "criado_em": agora, "renovado_em": agora,
+             "expira_em": expira_em or agora + 5184000,
+             "em": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
+    return perfil
+
+
+def desconectar():
+    try:
+        ARQ.unlink()
+    except OSError:
+        pass
+
+
+def info() -> dict:
+    c = conta()
+    exp = c.get("expira_em")
+    return {"conectado": bool(c.get("token")), "usuario": c.get("username"), "autor": c.get("autor"), "em": c.get("em"),
+            "origem": c.get("origem"), "pode_conectar": bool(app_meta()["id"] and app_meta()["segredo"]),
+            "vence": dt.datetime.fromtimestamp(exp, FUSO_BR).strftime("%d/%m/%Y") if exp else None}
+
+
+def url_autorizar(volta: str, estado: str) -> str:
+    return "https://www.instagram.com/oauth/authorize?" + urllib.parse.urlencode({
+        "client_id": app_meta()["id"], "redirect_uri": volta, "response_type": "code", "scope": ESCOPOS,
+        "state": estado, "enable_fb_login": "0", "force_reauth": "true"})
+
+
+def trocar_codigo(codigo: str, volta: str, autor: str) -> dict:
+    app = app_meta()
+    r = _abrir_ig(urllib.request.Request("https://api.instagram.com/oauth/access_token", method="POST", data=urllib.parse.urlencode({
+        "client_id": app["id"], "client_secret": app["segredo"], "grant_type": "authorization_code",
+        "redirect_uri": volta, "code": codigo.split("#")[0]}).encode()))
+    return salvar_token(r["access_token"], autor, "site")
+
+
+# ---------------------------------------------------------------- leitura
+def _dia(s: str | None, padrao: dt.date) -> dt.date:
+    try:
+        return dt.date.fromisoformat(s) if s else padrao
+    except ValueError:
+        raise ToolError("Datas devem estar no formato AAAA-MM-DD.") from None
+
+
+def periodo(inicio: str | None, fim: str | None, dias: int = 28) -> tuple[dt.date, dt.date]:
+    f = _dia(fim, dt.date.today() - dt.timedelta(days=1))
+    i = _dia(inicio, f - dt.timedelta(days=dias - 1))
+    if i > f:
+        raise ToolError("A data de início precisa ser antes da data de fim.")
+    # a Meta guarda as métricas da conta por cerca de 2 anos
+    return max(i, dt.date.today() - dt.timedelta(days=730)), f
+
+
+def _ts(d: dt.date, fim=False) -> int:
+    base = dt.datetime.combine(d + dt.timedelta(days=1) if fim else d, dt.time(), FUSO_BR)
+    return int(base.timestamp())
+
+
+def perfil() -> dict:
+    return get("me", {"fields": "user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count,biography,website"})
+
+
+CAMPOS_POST = "id,caption,media_type,media_product_type,permalink,thumbnail_url,media_url,timestamp,like_count,comments_count"
+
+
+def posts(limite: int = 30) -> list[dict]:
+    out, url, params = [], "me/media", {"fields": CAMPOS_POST, "limit": min(50, limite)}
+    while len(out) < limite:
+        d = get(url, params)
+        out += d.get("data", [])
+        prox = (d.get("paging") or {}).get("cursors", {}).get("after")
+        if not prox or not d.get("paging", {}).get("next"):
+            break
+        params = {**params, "after": prox}
+    return out[:limite]
+
+
+def _tipo(p: dict) -> str:
+    if p.get("media_product_type") == "REELS":
+        return "reel"
+    if p.get("media_product_type") == "STORY":
+        return "story"
+    return {"CAROUSEL_ALBUM": "carrossel", "VIDEO": "vídeo", "IMAGE": "foto"}.get(p.get("media_type"), "post")
+
+
+METRICAS_POST = {
+    "reel": ["reach", "views", "likes", "comments", "saved", "shares", "total_interactions", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time"],
+    "story": ["reach", "views", "replies", "shares", "total_interactions", "navigation"],
+    "outro": ["reach", "views", "likes", "comments", "saved", "shares", "total_interactions", "follows", "profile_visits"],
+}
+
+
+def metricas_post(p: dict) -> dict:
+    tipo = _tipo(p)
+    lista = METRICAS_POST.get(tipo, METRICAS_POST["outro"])
+    for tentativa in (lista, ["reach", "likes", "comments", "saved", "shares"], ["reach"]):
+        try:
+            d = get(f"{p['id']}/insights", {"metric": ",".join(tentativa)})
+            out = {}
+            for m in d.get("data", []):
+                v = (m.get("values") or [{}])[0].get("value", m.get("total_value", {}).get("value"))
+                out[m["name"]] = v
+            return out
+        except ToolError as e:
+            if "venceu" in str(e) or "Falta permissão" in str(e):
+                raise
+            continue  # métrica que não vale para esse tipo/época: tenta um conjunto menor
+    return {}
+
+
+def resumo_post(p: dict, com_metricas: bool = True) -> dict:
+    r = {"id": p["id"], "tipo": _tipo(p), "legenda": (p.get("caption") or "")[:300], "link": p.get("permalink"),
+         "miniatura": p.get("thumbnail_url") or (p.get("media_url") if p.get("media_type") != "VIDEO" else None),
+         "publicado": p.get("timestamp"), "curtidas": p.get("like_count", 0), "comentarios": p.get("comments_count", 0)}
+    if com_metricas:
+        m = metricas_post(p)
+        r.update(alcance=m.get("reach"), visualizacoes=m.get("views"), salvamentos=m.get("saved"),
+                 compartilhamentos=m.get("shares"), interacoes=m.get("total_interactions"),
+                 seguiram=m.get("follows"), visitas_perfil=m.get("profile_visits"))
+        if m.get("ig_reels_avg_watch_time") is not None:
+            r["tempo_medio_s"] = round(m["ig_reels_avg_watch_time"] / 1000, 1)
+        if m.get("likes") is not None:
+            r["curtidas"] = m["likes"]
+        if m.get("comments") is not None:
+            r["comentarios"] = m["comments"]
+    return r
+
+
+def posts_com_metricas(limite: int = 30) -> list[dict]:
+    from concurrent.futures import ThreadPoolExecutor
+    lista = posts(limite)
+    _token()  # renova antes de abrir várias conexões ao mesmo tempo
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        return list(ex.map(resumo_post, lista))
+
+
+def _janelas(i: dt.date, f: dt.date, tam: int = 30):
+    while i <= f:
+        j = min(f, i + dt.timedelta(days=tam - 1))
+        yield i, j
+        i = j + dt.timedelta(days=1)
+
+
+TOTAIS = ["views", "reach", "accounts_engaged", "total_interactions", "likes", "comments", "saves", "shares", "replies",
+          "profile_links_taps"]
+
+
+def metricas_conta(inicio: str | None = None, fim: str | None = None) -> dict:
+    """Totais do período + alcance e seguidores por dia. A Meta aceita no máximo 30 dias por pedido: soma janelas."""
+    i, f = periodo(inicio, fim)
+    janelas = list(_janelas(i, f))
+    tot: dict = {}
+    seguiu = deixou = 0
+    for a, b in janelas:
+        dados = []
+        for grupo in (TOTAIS, ["views", "reach", "accounts_engaged", "total_interactions", "likes", "comments", "saves", "shares"]):
+            try:
+                dados = get("me/insights", {"metric": ",".join(grupo), "period": "day", "metric_type": "total_value",
+                                            "since": _ts(a), "until": _ts(b, fim=True)}).get("data", [])
+                break
+            except ToolError as e:
+                if "venceu" in str(e) or "Falta permissão" in str(e):
+                    raise
+        try:  # seguiu x deixou de seguir (só para contas com 100+ seguidores)
+            dados += get("me/insights", {"metric": "follows_and_unfollows", "period": "day", "metric_type": "total_value",
+                                         "breakdown": "follow_type", "since": _ts(a), "until": _ts(b, fim=True)}).get("data", [])
+        except ToolError as e:
+            if "venceu" in str(e):
+                raise
+        for m in dados:
+            tv = m.get("total_value") or {}
+            if m["name"] == "follows_and_unfollows":
+                for br in tv.get("breakdowns", []) or []:
+                    for r in br.get("results", []):
+                        if "FOLLOWER" in r.get("dimension_values", []):
+                            seguiu += r.get("value", 0)
+                        elif "NON_FOLLOWER" in r.get("dimension_values", []):
+                            deixou += r.get("value", 0)
+                continue
+            tot[m["name"]] = tot.get(m["name"], 0) + (tv.get("value") or 0)
+    if seguiu or deixou:
+        tot["seguiram"], tot["deixaram_de_seguir"] = seguiu, deixou
+    por_dia: dict[str, dict] = {}
+    for a, b in janelas:
+        for metrica in ("reach", "follower_count"):
+            try:
+                d = get("me/insights", {"metric": metrica, "period": "day", "since": _ts(a), "until": _ts(b, fim=True)})
+            except ToolError as e:
+                if "venceu" in str(e):
+                    raise
+                continue  # follower_count só existe com 100+ seguidores e nos últimos 30 dias
+            for m in d.get("data", []):
+                for v in m.get("values", []):
+                    dia = str(v.get("end_time", ""))[:10]
+                    if dia:
+                        dia = (dt.date.fromisoformat(dia) - dt.timedelta(days=1)).isoformat()  # end_time é o fim do dia
+                        por_dia.setdefault(dia, {"dia": dia})[{"reach": "alcance", "follower_count": "novos_seguidores"}[metrica]] = v.get("value", 0)
+    return {"periodo": {"de": i.isoformat(), "ate": f.isoformat()}, "totais": tot,
+            "alcance_somado_de_janelas": len(janelas) > 1,
+            "por_dia": [por_dia[k] for k in sorted(por_dia) if i.isoformat() <= k <= f.isoformat()]}
+
+
+def publico(quem: str = "seguidores", periodo_: str = "this_month") -> dict:
+    """Idade, gênero, cidades e países. quem: seguidores | engajados | alcancados. Precisa de 100+ seguidores."""
+    metrica = {"seguidores": "follower_demographics", "engajados": "engaged_audience_demographics",
+               "alcancados": "reached_audience_demographics"}.get(quem, "follower_demographics")
+    out: dict = {"quem": quem, "periodo": periodo_}
+    for corte in ("age", "gender", "city", "country"):
+        try:
+            d = get("me/insights", {"metric": metrica, "period": "lifetime", "metric_type": "total_value",
+                                    "breakdown": corte, "timeframe": periodo_})
+        except ToolError as e:
+            if "venceu" in str(e):
+                raise
+            out[corte] = None
+            out.setdefault("aviso", "A Meta só mostra o público de contas com 100 ou mais seguidores (e com atividade no período).")
+            continue
+        linhas = []
+        for m in d.get("data", []):
+            for br in (m.get("total_value") or {}).get("breakdowns", []) or []:
+                for r in br.get("results", []):
+                    linhas.append({"valor": (r.get("dimension_values") or [""])[0], "contas": r.get("value", 0)})
+        out[corte] = sorted(linhas, key=lambda x: -x["contas"])
+    if out.get("city"):
+        out["city"] = _cidades(out["city"])
+    return out
+
+
+def _cidades(linhas: list[dict]) -> list[dict]:
+    """A Meta manda "Cidade, Estado". Acha UF e coordenadas na tabela do IBGE (cidades_br.json)."""
+    try:
+        tab = json.loads(Path(__file__).with_name("cidades_br.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return linhas
+    import unicodedata
+
+    def norm(t):
+        t = unicodedata.normalize("NFD", t.lower())
+        return "".join(c for c in t if unicodedata.category(c) != "Mn").replace("'", " ").replace("-", " ").strip()
+    nome_uf = {norm(v): k for k, v in tab["ufs"].items()}
+    out = []
+    for l in linhas:
+        cidade, _, estado = l["valor"].partition(",")
+        achou = tab["cidades"].get(norm(cidade)) or []
+        uf_dito = nome_uf.get(norm(estado.replace("(state)", "")))
+        escolha = next((c for c in achou if c[1] == uf_dito), achou[0] if achou and not uf_dito else None)
+        l = {**l, "cidade": cidade.strip()}
+        if escolha:
+            l.update(uf=escolha[1], lat=escolha[2], lon=escolha[3])
+        out.append(l)
+    return out
+
+
+def _coment(c: dict) -> dict:
+    return {"id": c["id"], "texto": c.get("text", ""), "autor": c.get("username") or (c.get("from") or {}).get("username"),
+            "quando": c.get("timestamp"), "curtidas": c.get("like_count", 0), "oculto": c.get("hidden", False)}
+
+
+def comentarios(limite: int = 50, post_id: str | None = None, posts_olhados: int = 15) -> list[dict]:
+    """Comentários mais novos (de um post ou dos posts recentes), com respostas e se a conta já respondeu."""
+    eu = (conta().get("username") or "").lower()
+    alvos = [{"id": post_id}] if post_id else [p for p in posts(posts_olhados) if p.get("comments_count")]
+    if not post_id:
+        alvos_info = {p["id"]: p for p in alvos}
+    else:
+        alvos_info = {}
+    out = []
+    campos = "id,text,username,timestamp,like_count,hidden,from,replies{id,text,username,timestamp,hidden}"
+    for p in alvos:
+        try:
+            d = get(f"{p['id']}/comments", {"fields": campos, "limit": 50})
+        except ToolError as e:
+            if post_id or "venceu" in str(e) or "Falta permissão" in str(e):
+                raise
+            continue
+        info_p = alvos_info.get(p["id"], {})
+        for c in d.get("data", []):
+            respostas = [_coment(r) for r in (c.get("replies") or {}).get("data", [])]
+            out.append({**_coment(c), "post_id": p["id"], "post_link": info_p.get("permalink"),
+                        "post_legenda": (info_p.get("caption") or "")[:80], "post_miniatura": info_p.get("thumbnail_url") or info_p.get("media_url"),
+                        "respostas": respostas, "respondido": any((r["autor"] or "").lower() == eu for r in respostas),
+                        "meu": (c.get("username") or "").lower() == eu})
+    out.sort(key=lambda c: c.get("quando") or "", reverse=True)
+    return out[:limite]
+
+
+# ---------------------------------------------------------------- escrita (comentários)
+def _id_ok(cid: str) -> str:
+    if not cid or not cid.isdigit() or len(cid) > 30:
+        raise ToolError("ID de comentário inválido.")
+    return cid
+
+
+def responder(comentario_id: str, texto: str) -> dict:
+    texto = (texto or "").strip()
+    if not texto or len(texto) > 2200:
+        raise ToolError("A resposta precisa ter de 1 a 2.200 caracteres.")
+    return enviar("POST", f"{_id_ok(comentario_id)}/replies", {"message": texto})
+
+
+def ocultar(comentario_id: str, oculto: bool = True) -> dict:
+    return enviar("POST", _id_ok(comentario_id), {"hide": "true" if oculto else "false"})
+
+
+def apagar(comentario_id: str) -> dict:
+    return enviar("DELETE", _id_ok(comentario_id))

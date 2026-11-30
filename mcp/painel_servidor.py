@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import servidor as ferr  # funções do MCP (canal_resumo, metricas_diarias, ...)
+import instagram as ig
 from comum import teste_info
 from comum import CONTA, ESCOPOS_SITE, ToolError, YouTube, conta_google, ler_cliente, post_form, token_escrita, token_leitura
 
@@ -44,7 +45,7 @@ HOST = os.environ.get("PAINEL_HOST", "127.0.0.1")
 COOKIE = "painel_sessao"
 SESSAO_DIAS = 30
 CACHE_SEG = 600
-CACHE_POR_FERRAMENTA = {"comentarios_recentes": 45, "videos_agendados": 120}  # coisas que mudam rápido
+CACHE_POR_FERRAMENTA = {"comentarios_recentes": 45, "videos_agendados": 120, "ig_comentarios": 45}  # coisas que mudam rápido
 MAX_JSON = 8 * 1024 * 1024          # recados com imagem
 MAX_VIDEO = 4 * 1024 * 1024 * 1024  # 4 GB
 
@@ -86,6 +87,21 @@ def _video(v):
     return v
 
 
+def _opcao(*validas):
+    def f(v):
+        if v not in validas:
+            raise ValueError
+        return v
+    return f
+
+
+def _ig_id(v):
+    if not (v.isdigit() and len(v) <= 30):
+        raise ValueError
+    return v
+
+
+
 FERRAMENTAS = {
     "canal_resumo": (ferr.canal_resumo, {}),
     "listar_videos": (ferr.listar_videos, {"limite": _int(1, 200)}),
@@ -100,6 +116,11 @@ FERRAMENTAS = {
     "melhor_dia_para_postar": (ferr.melhor_dia_para_postar, {"limite": _int(1, 200)}),
     "videos_agendados": (ferr.videos_agendados, {"limite": _int(1, 200)}),
     "comentarios_recentes": (ferr.comentarios_recentes, {"limite": _int(1, 500), "video_id": _video}),
+    "ig_resumo": (ferr.ig_resumo, {}),
+    "ig_posts": (ferr.ig_posts, {"limite": _int(1, 60)}),
+    "ig_metricas": (ferr.ig_metricas, {"inicio": _data, "fim": _data}),
+    "ig_publico": (ferr.ig_publico, {"quem": _opcao("seguidores", "engajados", "alcancados"), "periodo": _opcao("this_week", "this_month")}),
+    "ig_comentarios": (ferr.ig_comentarios, {"limite": _int(1, 300), "post_id": _ig_id}),
 }
 _cache: dict = {}
 _cache_lock = threading.Lock()
@@ -698,6 +719,8 @@ class Painel(BaseHTTPRequestHandler):
                 return self.google_conectar(nome)
             if alvo == "google" and metodo == "GET" and partes[1:] == ["volta"]:
                 return self.google_volta(nome, q)
+            if alvo == "instagram":
+                return self.instagram(metodo, partes[1:], nome, q)
             if alvo == "registro" and metodo == "GET":
                 itens = ler("registro.json", [])[-400:]
                 return self.responder(200, {"itens": itens[::-1]})
@@ -760,7 +783,7 @@ class Painel(BaseHTTPRequestHandler):
 
     def sobre_mim(self, nome):
         return {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado(),
-                "senha_propria": bool(senha_pessoal(nome)), "google": info_google(), "painel": NOME_PAINEL,
+                "senha_propria": bool(senha_pessoal(nome)), "google": info_google(), "instagram": ig.info(), "painel": NOME_PAINEL,
                 "teste": teste_info(), "contato": os.environ.get("PAINEL_CONTATO", "")}
 
     def opiniao(self, nome):
@@ -828,6 +851,67 @@ class Painel(BaseHTTPRequestHandler):
         esquecer_tudo()
         registrar(nome, "conectou o canal do YouTube", canal["snippet"].get("title", ""), self.ip())
         self.redirecionar("/?google=ok")
+
+    # ---- Instagram (conectar e comentários)
+    def instagram(self, metodo, resto, nome, q):
+        volta = url_publica() + "/api/instagram/volta"
+        if metodo == "GET" and resto == ["conectar"]:
+            if not ig.info()["pode_conectar"]:
+                raise ErroHTTP(409, "Falta IG_APP_ID e IG_APP_SECRET no .env. Por enquanto, cole o token gerado no painel da Meta.")
+            if not url_publica():
+                raise ErroHTTP(503, "Falta o endereço do site no .env (MCP_HOST_PUBLICO ou PAINEL_URL).")
+            return self.redirecionar(ig.url_autorizar(volta, estado_assinado(nome)))
+        if metodo == "GET" and resto == ["volta"]:
+            if q.get("error"):
+                return self.redirecionar("/?instagram=cancelado")
+            quem = confere_estado(q.get("state", ""))
+            if not quem or quem.casefold() != nome.casefold() or not q.get("code"):
+                return self.redirecionar("/?instagram=erro")
+            try:
+                p = ig.trocar_codigo(q["code"], volta, nome)
+            except ToolError as e:
+                print("instagram volta:", e, flush=True)
+                return self.redirecionar("/?instagram=erro")
+            esquecer_tudo()
+            registrar(nome, "conectou o Instagram", "@" + str(p.get("username", "")), self.ip())
+            return self.redirecionar("/?instagram=ok")
+        if metodo == "POST" and resto == ["token"]:
+            try:
+                p = ig.salvar_token(txt(self.corpo_json().get("token"), 1000), nome, "colado")
+            except ToolError as e:
+                raise ErroHTTP(400, str(e))
+            esquecer_tudo()
+            registrar(nome, "conectou o Instagram", "@" + str(p.get("username", "")), self.ip())
+            return self.responder(200, {"ok": True, "instagram": ig.info()})
+        if metodo == "POST" and resto == ["desconectar"]:
+            antes = ig.info().get("usuario") or ""
+            ig.desconectar()
+            esquecer_tudo()
+            registrar(nome, "desconectou o Instagram", "@" + antes, self.ip())
+            return self.responder(200, {"ok": True, "instagram": ig.info()})
+        if len(resto) >= 2 and resto[0] == "comentarios" and resto[1].isdigit() and len(resto[1]) <= 30:
+            cid = resto[1]
+            try:
+                if metodo == "POST" and resto[2:] == ["responder"]:
+                    texto = txt(self.corpo_json().get("texto"), 2200).strip()
+                    r = ig.responder(cid, texto)
+                    registrar(nome, "respondeu comentário no Instagram", texto[:80], self.ip())
+                elif metodo == "POST" and resto[2:] == ["ocultar"]:
+                    oculto = bool(self.corpo_json().get("oculto", True))
+                    r = ig.ocultar(cid, oculto)
+                    registrar(nome, ("ocultou" if oculto else "mostrou") + " comentário no Instagram", cid, self.ip())
+                elif metodo == "DELETE" and len(resto) == 2:
+                    r = ig.apagar(cid)
+                    registrar(nome, "apagou comentário no Instagram", cid, self.ip())
+                else:
+                    raise ErroHTTP(404, "Não encontrado.")
+            except ToolError as e:
+                raise ErroHTTP(502, str(e))
+            with _cache_lock:
+                for k in [k for k in _cache if k.startswith("ig_comentarios")]:
+                    _cache.pop(k, None)
+            return self.responder(200, {"ok": True, "id": (r or {}).get("id")})
+        raise ErroHTTP(404, "Não encontrado.")
 
     def trocar_senha(self, nome):
         ip, agora = self.ip(), time.time()
