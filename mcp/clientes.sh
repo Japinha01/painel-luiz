@@ -468,6 +468,30 @@ EOF
   echo "   https://$DOM/google/volta"
   echo "Depois disso, cliente novo não precisa de URI própria."
   ;;
+site-instalar)  # página pública do produto (página inicial, privacidade, termos), sem painel nem login
+  DOM=${2:-}
+  [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh site-instalar central.seudominio.com.br"; exit 1; }
+  instalar_codigo_central
+  mkdir -p $BASE/site
+  cp $BASE/codigo/painel/inicio.html $BASE/codigo/painel/privacidade.html $BASE/codigo/painel/termos.html $BASE/site/
+  chmod 755 $BASE/site; chmod 644 $BASE/site/*.html
+  printf '%s' "$DOM" > $BASE/site-dominio
+  cat > /etc/nginx/sites-available/central-site <<EOF
+server {
+    listen 80;
+    server_name $DOM;
+    root $BASE/site;
+    location = / { try_files /inicio.html =404; }
+    location / { try_files \$uri =404; }
+    location /api/ { return 404; }
+}
+EOF
+  ln -sf /etc/nginx/sites-available/central-site /etc/nginx/sites-enabled/central-site
+  nginx -t -q; systemctl reload nginx
+  if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
+  else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
+  echo "Site público no ar: https://$DOM/  (privacidade: https://$DOM/privacidade.html, termos: https://$DOM/termos.html)"
+  ;;
 opinioes)
   for d in $BASE/*/; do
     ap=$(basename "$d")
@@ -569,6 +593,10 @@ atualizar)
   if [[ -f /etc/systemd/system/central-adm.service ]]; then
     instalar_codigo_central
     systemctl restart central-adm
+  fi
+  if [[ -d $BASE/site ]]; then
+    instalar_codigo_central
+    cp $BASE/codigo/painel/inicio.html $BASE/codigo/painel/privacidade.html $BASE/codigo/painel/termos.html $BASE/site/
   fi
   garantir_venv
   garantir_unidades
