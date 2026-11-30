@@ -2088,16 +2088,25 @@ function igConectarCard(box){
     <p class="explain" id="igMsg"></p>`;
   box.innerHTML = i.pode_conectar
     ? `<div class="card ig-conectar"><h2>Conectar o Instagram</h2>
-      <p>Clique no botão, entre com a sua conta e autorize. Leva menos de um minuto.</p>
-      <p><a class="btn primary" href="/api/instagram/conectar">Conectar Instagram</a></p>
+      <p>Abre uma janelinha da Meta: entre com o seu Instagram, confira a conta e clique em <strong>Continuar</strong>. A janelinha fecha sozinha e os números aparecem aqui.</p>
+      <p><a class="btn primary" href="/api/instagram/conectar" id="igConectarBtn">Conectar Instagram</a></p>
       <p class="explain">${i.login === "fb"
-        ? "A Meta pede para entrar com o <strong>Facebook</strong>: é assim que ela libera os números do Instagram. A conta do Instagram precisa ser <strong>profissional</strong> (Empresa ou Criador de conteúdo) e estar ligada a uma <strong>Página do Facebook</strong>. Na tela da Meta, deixe marcadas a Página e a conta do Instagram."
+        ? "A conta do Instagram precisa ser <strong>profissional</strong> (Empresa ou Criador de conteúdo). Na tela da Meta, o campo de contas de anúncio é opcional e pode ficar vazio."
         : "A conta do Instagram precisa ser <strong>profissional</strong> (Empresa ou Criador de conteúdo)."}
       Dá para tirar o acesso quando quiser, aqui no painel ou nas configurações do Instagram.</p>
       <details class="ig-avancado"><summary>Avançado: colar um token</summary>${token}</details></div>`
     : `<div class="card ig-conectar"><h2>Conectar o Instagram</h2>
       <p>Precisa ser uma conta <strong>profissional</strong> (Empresa ou Criador de conteúdo). Os dados vêm da API oficial da Meta.</p>
       <p class="explain">Cole o token gerado no painel de desenvolvedor da Meta (app → Instagram → 2. Gerar tokens de acesso). Serve token que começa com IG ou com EAA.</p>${token}</div>`;
+  const cb = $("igConectarBtn");
+  if (cb) cb.onclick = (e) => {  // abre numa janelinha; o painel fica atrás e atualiza sozinho quando ela fecha
+    const w = window.open("about:blank", "ig_login", "popup,width=520,height=720");
+    if (!w) return;  // bloqueador de pop-up: segue na mesma aba
+    e.preventDefault();
+    try{ w.sessionStorage.setItem("bc.igpopup", "1"); }catch(_){}
+    w.location.href = cb.href; w.focus();
+    const t = setInterval(() => { if (w.closed){ clearInterval(t); igVoltou({instagram:"fechou"}); } }, 700);
+  };
   $("igSalvar").onclick = async () => {
     const t = $("igToken").value.trim(); if (!t){ $("igMsg").textContent = "Cole o token primeiro."; return; }
     $("igSalvar").disabled = true; $("igMsg").textContent = "Conferindo com a Meta…";
@@ -2288,6 +2297,13 @@ function renderInstagram(){
   if (!r) return;
   const motivo = new URLSearchParams(location.search).get("motivo");
   const msg = {ok:"Instagram conectado!", cancelado:"Conexão com o Instagram cancelada.", erro:"Não deu para conectar o Instagram." + (motivo ? " " + motivo : " Tente de novo.")}[r];
+  let popup = false; try{ popup = sessionStorage.getItem("bc.igpopup") === "1"; sessionStorage.removeItem("bc.igpopup"); }catch(_){}
+  if (popup){  // voltou dentro da janelinha: avisa o painel e fecha
+    try{ new BroadcastChannel("bc-ig").postMessage({instagram:r, motivo}); }catch(_){}
+    window.close();
+    document.documentElement.innerHTML = '<body style="font:16px system-ui,sans-serif;padding:24px">' + (r === "ok" ? "Instagram conectado! Pode fechar esta janela." : "Pode fechar esta janela e voltar ao painel.") + "</body>";
+    throw new Error("janela do login do Instagram");  // para o resto do painel não rodar aqui
+  }
   history.replaceState(null, "", location.pathname);
   if (r === "ok"){ S.plat = "ig"; store.set("bc.plat", "ig"); S.tab = "ig_geral"; store.set("bc.tab", "ig_geral"); }
   if (msg) setTimeout(() => toast(msg, r === "erro" ? 9000 : 2600), 300);
@@ -2463,6 +2479,23 @@ $("kitPdf").onclick = () => { if (!KIT.dados) { toast("Espere os números carreg
 window.addEventListener("beforeprint", () => { if ($("kitBox").hidden) return; const a = document.documentElement; kitTema = [a.dataset.theme || "", document.title]; a.dataset.theme = "light"; const h = $("kitFolha").querySelector("h1"); document.title = "Mídia kit - " + (h ? h.textContent : ""); });
 window.addEventListener("afterprint", () => { if (!kitTema) return; const a = document.documentElement; if (kitTema[0]) a.dataset.theme = kitTema[0]; else delete a.dataset.theme; document.title = kitTema[1]; kitTema = null; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("kitBox").hidden && !(e.target && e.target.isContentEditable)) fecharKit(); });
+let igJaAvisou = false;
+function igVoltou(d){
+  if (!d || !d.instagram) return;
+  if (d.instagram === "fechou"){ if (igJaAvisou){ igJaAvisou = false; return; } }  // janela fechada à mão: só confere
+  else { igJaAvisou = true;
+    if (d.instagram !== "ok") toast(d.instagram === "cancelado" ? "Conexão com o Instagram cancelada." : "Não deu para conectar o Instagram." + (d.motivo ? " " + d.motivo : " Tente de novo."), d.instagram === "erro" ? 9000 : 2600); }
+  const antes = igInfo().conectado;
+  api("/api/eu").then(j => {
+    euInfo = j;
+    if (j.instagram && j.instagram.conectado && (!antes || d.instagram === "ok")){
+      toast("Instagram conectado!"); Object.assign(IG, {resumo:null, metricas:null, posts:null, publico:null, coment:null, chave:{}});
+      marcaPlataforma(); if (S.plat !== "ig") trocarPlataforma("ig"); else irPara("ig_geral");
+    }
+    render();
+  }, () => {});
+}
+try{ new BroadcastChannel("bc-ig").onmessage = (ev) => igVoltou(ev.data); }catch(_){}
 buildCtas();
 render();
 api("/api/eu").then(start, () => showLogin());

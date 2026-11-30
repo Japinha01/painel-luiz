@@ -89,6 +89,22 @@ def _token() -> str:
                         _gravar(c)
                     except OSError:
                         pass
+    # login pela Meta sem Página: token de usuário de 60 dias; tenta trocar por um novo uma vez por dia
+    app = app_meta()
+    if (c.get("api") == "fb" and c.get("expira_em") and c["expira_em"] > agora and agora - ultimo > 86400
+            and app["id"] and app["segredo"]):
+        with _lock:
+            try:
+                r = _get_bruto(f"{GRAPH_FB}/oauth/access_token", {"grant_type": "fb_exchange_token", "client_id": app["id"],
+                                                                   "client_secret": app["segredo"], "fb_exchange_token": c["token"]})
+                c.update(token=r["access_token"], renovado_em=agora, expira_em=max(c["expira_em"], agora + int(r.get("expires_in") or 0)))
+            except (ToolError, OSError, KeyError) as e:
+                print("instagram: não renovou o token da Meta:", e, flush=True)
+                c["renovado_em"] = agora
+            try:
+                _gravar(c)
+            except OSError:
+                pass
     return c["token"]
 
 
