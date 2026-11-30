@@ -252,6 +252,34 @@ def _paginas_com_instagram(token_usuario: str) -> list[dict]:
     return [pg for pg in d.get("data", []) if (pg.get("instagram_business_account") or {}).get("id") and pg.get("access_token")]
 
 
+def _contas_ig_sem_pagina(token: str) -> list[str]:
+    """Login "compatível com o Instagram": a pessoa entra com o Instagram e escolhe a conta no portfólio da empresa.
+    Tenta, em ordem: o próprio "me" (quando o login foi pela conta do Instagram), as contas do portfólio e as ligadas ao usuário."""
+    achados, diag = [], []
+
+    def tenta(rotulo, url, params):
+        try:
+            d = _get_bruto(url, {**params, "access_token": token})
+            diag.append(f"{rotulo}: {json.dumps(d)[:300]}")
+            return d
+        except ToolError as e:
+            diag.append(f"{rotulo}: erro {e}")
+            return {}
+    me = tenta("me", f"{GRAPH_FB}/me", {"fields": "id,name"})
+    eu_ig = tenta("me-ig", f"{GRAPH_FB}/{me.get('id', 'me')}", {"fields": "id,username"}) if me.get("id") else {}
+    if eu_ig.get("username"):
+        achados.append(eu_ig["id"])
+    for rota in ("instagram_accounts", "assigned_instagram_accounts"):
+        for c in tenta(rota, f"{GRAPH_FB}/me/{rota}", {"fields": "id,username"}).get("data", []):
+            achados.append(c.get("id"))
+    for b in tenta("businesses", f"{GRAPH_FB}/me/businesses", {"fields": "id,name"}).get("data", [])[:10]:
+        for rota in ("owned_instagram_accounts", "instagram_accounts", "client_instagram_assets"):
+            for c in tenta(f"{b.get('id')}/{rota}", f"{GRAPH_FB}/{b.get('id')}/{rota}", {"fields": "id,username"}).get("data", []):
+                achados.append(c.get("id"))
+    print("instagram: procurando conta sem Página:", " | ".join(diag), flush=True)
+    return [str(x) for x in achados if x and str(x).isdigit()]
+
+
 def trocar_codigo(codigo: str, volta: str, autor: str) -> dict:
     app = app_meta()
     codigo = codigo.split("#")[0]
@@ -280,6 +308,7 @@ def trocar_codigo(codigo: str, volta: str, autor: str) -> dict:
                                      ).get("data", {}).get("granular_scopes", [])
             except ToolError:
                 pass
+            print("instagram: permissões do login:", json.dumps(escopos)[:800], flush=True)
             ids_pg = {t for e in escopos if e.get("scope", "").startswith("pages_") for t in e.get("target_ids") or []}
             for pid in list(ids_pg)[:20]:
                 try:
@@ -293,8 +322,12 @@ def trocar_codigo(codigo: str, volta: str, autor: str) -> dict:
             return salvar_token(pg["access_token"], autor, "site", conta_id=str(pg["instagram_business_account"]["id"]))
         # 3) Conta do Instagram escolhida direto (sem Página): usa o token do usuário (vale 60 dias)
         ids_ig = [t for e in escopos if e.get("scope", "").startswith("instagram_") for t in e.get("target_ids") or []]
-        if ids_ig:
-            return salvar_token(longo, autor, "site", expira_em=expira, conta_id=str(ids_ig[0]))
+        ids_ig += _contas_ig_sem_pagina(longo)
+        for igid in dict.fromkeys(str(x) for x in ids_ig):
+            try:
+                return salvar_token(longo, autor, "site", expira_em=expira, conta_id=igid)
+            except ToolError as e:
+                print("instagram: conta", igid, "não serviu:", e, flush=True)
         marcados = ", ".join(sorted({e.get("scope", "") for e in escopos})) or "nenhuma"
         raise ToolError("Não achei nenhuma conta do Instagram. A conta precisa ser profissional e, na tela da Meta, é preciso marcar "
                         f"a conta do Instagram (e a Página do Facebook ligada a ela). Permissões que vieram: {marcados}.")
