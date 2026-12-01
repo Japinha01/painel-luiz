@@ -30,6 +30,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import banco  # Postgres da Central (vínculo com agência e chamados), se PAINEL_BANCO_URL existir
 import servidor as ferr  # funções do MCP (canal_resumo, metricas_diarias, ...)
 import instagram as ig
 from comum import teste_info
@@ -641,11 +642,45 @@ NIVEIS_AGENCIA = ("leitura", "conversas", "completo")  # só ver números / núm
 _passes_usados: dict = {}
 
 
+BANCO_URL = os.environ.get("PAINEL_BANCO_URL", "").strip()
+_db = None
+
+
+def db() -> "banco.Banco":
+    global _db
+    if _db is None:
+        _db = banco.Banco(BANCO_URL)
+    return _db
+
+
+def _iso(v):
+    return v.isoformat(timespec="seconds") if isinstance(v, dt.datetime) else v
+
+
+def tickets_db(so_id: str | None = None) -> list[dict]:
+    """Chamados do canal no banco (a regra RLS só deixa ver os deste canal), mais novos primeiro."""
+    if so_id:
+        ts = db().todos("SELECT id, assunto, autor, status, criado_em, atualizado_em FROM tickets WHERE id = %s", (so_id,))
+    else:
+        ts = db().todos("SELECT id, assunto, autor, status, criado_em, atualizado_em FROM tickets ORDER BY atualizado_em DESC LIMIT 100")
+    msgs: dict = {}
+    if ts:
+        for m in db().todos("SELECT ticket, de, autor, texto, em FROM ticket_msgs WHERE ticket = ANY(%s) ORDER BY n", ([t["id"] for t in ts],)):
+            msgs.setdefault(m["ticket"], []).append({"de": m["de"], "autor": m["autor"], "texto": m["texto"], "em": _iso(m["em"])})
+    return [{"id": t["id"], "assunto": t["assunto"], "autor": t["autor"], "status": t["status"], "criado_em": _iso(t["criado_em"]),
+             "atualizado_em": _iso(t["atualizado_em"]), "msgs": msgs.get(t["id"], [])} for t in ts]
+
+
 def vinculo_agencia() -> dict | None:
     """Situação da agência neste canal (dados/agencia.json): pendente, aprovado, recusado ou removido, e o nível.
     O canal aprova e escolhe o nível; sem o arquivo (ligado antes da aprovação existir) vale aprovado e completo."""
     if not AGENCIA_CHAVE:
         return None
+    if BANCO_URL:  # no banco: o canal só enxerga o próprio vínculo (função vinculo_do_canal)
+        r = db().um("SELECT * FROM vinculo_do_canal()")
+        if not r:
+            return None
+        return {k: _iso(r[k]) for k in ("agencia_apelido", "agencia", "agencia_dominio", "status", "nivel", "pedido_em", "decidido_por", "decidido_em")}
     v = ler("agencia.json", None)
     if not isinstance(v, dict):
         return {"status": "aprovado", "nivel": "completo", "agencia": "", "antigo": True}
@@ -1010,6 +1045,20 @@ class Painel(BaseHTTPRequestHandler):
         if not AGENCIA_CHAVE:
             raise ErroHTTP(404, "Nenhuma agência pediu este canal.")
 
+        rot = {"aprovar": "aprovou a agência", "nivel": "mudou o acesso da agência", "recusar": "recusou a agência", "remover": "tirou o acesso da agência"}[acao]
+        if BANCO_URL:
+            esperados = {"aprovar": ["pendente", "recusado", "removido"], "nivel": ["aprovado"], "recusar": ["pendente"],
+                         "remover": ["pendente", "aprovado", "recusado", "removido"]}[acao]
+            novo = {"aprovar": "aprovado", "nivel": "aprovado", "recusar": "recusado", "remover": "removido"}[acao]
+            atual = vinculo_agencia()
+            if not atual:
+                raise ErroHTTP(404, "Nenhuma agência pediu este canal.")
+            n = db().um("SELECT decidir_vinculo(%s, %s, %s, %s) AS n", (novo, nivel if acao in ("aprovar", "nivel") else None, nome, esperados))["n"]
+            if not n:
+                raise ErroHTTP(409, "A agência não está com acesso agora." if acao == "nivel" else "Não há pedido esperando aprovação.")
+            registrar(nome, rot, (atual.get("agencia") or "") + (f" ({nivel})" if acao in ("aprovar", "nivel") else ""), self.ip())
+            return self.responder(200, {"ok": True, "vinculo": self.sobre_mim(nome)["vinculo"]})
+
         def f(v):
             if not v:
                 v.update(status="aprovado", nivel="completo", agencia="")
@@ -1027,7 +1076,6 @@ class Painel(BaseHTTPRequestHandler):
             v.update(decidido_por=nome, decidido_em=agora_iso())
             return dict(v)
         v = alterar("agencia.json", {}, f)
-        rot = {"aprovar": "aprovou a agência", "nivel": "mudou o acesso da agência", "recusar": "recusou a agência", "remover": "tirou o acesso da agência"}[acao]
         registrar(nome, rot, (v.get("agencia") or "") + (f" ({nivel})" if acao in ("aprovar", "nivel") else ""), self.ip())
         return self.responder(200, {"ok": True, "vinculo": self.sobre_mim(nome)["vinculo"]})
 
@@ -1128,22 +1176,31 @@ class Painel(BaseHTTPRequestHandler):
         self.redirecionar("/?google=ok")
 
     # ---- Suporte: chamados do cliente; quem cuida do painel responde pelo painel ADM (clientes.sh tickets-*)
+    # Com PAINEL_BANCO_URL ficam no Postgres (cada canal só vê os próprios); sem ele, em dados/tickets.json.
     def suporte(self, metodo, resto):
         if metodo == "GET" and not resto:
-            itens = sorted(ler("tickets.json", []), key=lambda t: t.get("atualizado_em", ""), reverse=True)
+            itens = tickets_db() if BANCO_URL else sorted(ler("tickets.json", []), key=lambda t: t.get("atualizado_em", ""), reverse=True)
             return self.responder(200, {"itens": itens[:100], "contato": os.environ.get("PAINEL_CONTATO", "")})
         if metodo == "POST" and not resto:
             d = self.corpo_json()
             assunto, texto = txt(d.get("assunto"), 120).strip(), txt(d.get("texto"), 4000).strip()
             if not assunto or not texto:
                 raise ErroHTTP(400, "Escreva o assunto e a mensagem.")
-            abertos = [t for t in ler("tickets.json", []) if t.get("status") != "fechado"]
-            if len(abertos) >= 30:
-                raise ErroHTTP(429, "Muitos chamados abertos. Responda ou feche algum antes de abrir outro.")
             agora = agora_iso()
             item = {"id": novo_id(), "assunto": assunto, "autor": self.nome, "criado_em": agora, "atualizado_em": agora,
                     "status": "aberto", "msgs": [{"de": "cliente", "autor": self.nome, "texto": texto, "em": agora}]}
-            alterar("tickets.json", [], lambda l: l.append(item))
+            if BANCO_URL:
+                with db().tx() as cur:
+                    cur.execute("SELECT count(*) AS n FROM tickets WHERE status <> 'fechado'")
+                    if cur.fetchone()["n"] >= 30:
+                        raise ErroHTTP(429, "Muitos chamados abertos. Responda ou feche algum antes de abrir outro.")
+                    cur.execute("INSERT INTO tickets (id, assunto, autor) VALUES (%s, %s, %s)", (item["id"], assunto, self.nome))
+                    cur.execute("INSERT INTO ticket_msgs (ticket, de, autor, texto) VALUES (%s, 'cliente', %s, %s)", (item["id"], self.nome, texto))
+            else:
+                abertos = [t for t in ler("tickets.json", []) if t.get("status") != "fechado"]
+                if len(abertos) >= 30:
+                    raise ErroHTTP(429, "Muitos chamados abertos. Responda ou feche algum antes de abrir outro.")
+                alterar("tickets.json", [], lambda l: l.append(item))
             registrar(self.nome, "abriu chamado no suporte", assunto, self.ip())
             return self.responder(200, {"ok": True, "item": item})
         if metodo == "POST" and len(resto) in (1, 2) and RE_ID.match(resto[0]):
@@ -1154,18 +1211,28 @@ class Painel(BaseHTTPRequestHandler):
             if acao == "responder" and not texto:
                 raise ErroHTTP(400, "Escreva a mensagem.")
             agora = agora_iso()
-
-            def f(l):
-                for t in l:
-                    if t["id"] == id_:
-                        if acao == "responder":
-                            t["msgs"].append({"de": "cliente", "autor": self.nome, "texto": texto, "em": agora})
-                            t["status"] = "aberto"
-                        else:
-                            t["status"] = "fechado" if acao == "fechar" else "aberto"
-                        t["atualizado_em"] = agora
-                        return t
-            item = alterar("tickets.json", [], f)
+            if BANCO_URL:
+                with db().tx() as cur:
+                    cur.execute("SELECT 1 FROM tickets WHERE id = %s FOR UPDATE", (id_,))
+                    if not cur.fetchone():
+                        raise ErroHTTP(404, "Chamado não encontrado.")
+                    if acao == "responder":
+                        cur.execute("INSERT INTO ticket_msgs (ticket, de, autor, texto) VALUES (%s, 'cliente', %s, %s)", (id_, self.nome, texto))
+                    novo = "fechado" if acao == "fechar" else "aberto"
+                    cur.execute("UPDATE tickets SET status = %s, atualizado_em = now() WHERE id = %s", (novo, id_))
+                item = next((t for t in tickets_db(id_) if t["id"] == id_), None)
+            else:
+                def f(l):
+                    for t in l:
+                        if t["id"] == id_:
+                            if acao == "responder":
+                                t["msgs"].append({"de": "cliente", "autor": self.nome, "texto": texto, "em": agora})
+                                t["status"] = "aberto"
+                            else:
+                                t["status"] = "fechado" if acao == "fechar" else "aberto"
+                            t["atualizado_em"] = agora
+                            return t
+                item = alterar("tickets.json", [], f)
             if not item:
                 raise ErroHTTP(404, "Chamado não encontrado.")
             return self.responder(200, {"ok": True, "item": item})

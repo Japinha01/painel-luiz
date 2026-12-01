@@ -4,11 +4,9 @@ Um único serviço atende todas as agências; a agência é escolhida pelo ender
 Cada canal continua sendo um cliente normal do clientes.sh (/opt/central/<apelido>); aqui só ficam
 a lista de canais da agência, a equipe e a marca.
 
-Arquivos de cada agência (em AGENCIA_BASE/<apelido>/):
-    config.json   escrito pelo clientes.sh (root): nome, domínio, limite de canais, plano e, por canal,
-                  porta interna e chave combinada (PAINEL_AGENCIA_CHAVE do painel do canal)
-    dados.json    escrito por este serviço: equipe (com senha em hash) e marca
-    logo          imagem da marca (opcional)
+Os dados ficam no Postgres da Central (banco.py), com o usuário de banco central_agencia:
+    agencias, agencia_canais   escritos pelo clientes.sh (root); aqui só se lê (e muda a marca)
+    membros, membro_canais     equipe de cada agência (senha em hash), escrita por este serviço
 
 Roda como o usuário sem privilégios `centralag`. Pedir e tirar canal passam pelo clientes.sh com `sudo -n`
 (o sudoers só libera agencia-pedir e agencia-desligar). A agência NÃO cria canais: isso é só pelo ADM. Instale com: bash clientes.sh agencia-instalar
@@ -16,7 +14,7 @@ Roda como o usuário sem privilégios `centralag`. Pedir e tirar canal passam pe
 Variáveis (ficam em /opt/central/agencia.env):
     AGENCIA_CHAVE     texto aleatório que assina o login
     AGENCIA_PORTA     porta local (padrão 8891)
-    AGENCIA_BASE      pasta das agências (padrão /opt/central/agencias)
+    AGENCIA_BANCO_URL endereço do Postgres (usuário central_agencia)
     AGENCIA_CLIENTES  caminho do clientes.sh (padrão /opt/central/codigo/clientes.sh)
 """
 import base64
@@ -37,17 +35,14 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-try:
-    import fcntl
-except ImportError:  # Windows (só para testes)
-    fcntl = None
+import banco
 
 AQUI = Path(__file__).resolve().parent
 PAGINA = AQUI / "agencia" / "index.html"
 CHAVE = os.environ.get("AGENCIA_CHAVE", "").encode()
 PORTA = int(os.environ.get("AGENCIA_PORTA", 8891))
 HOST = os.environ.get("AGENCIA_HOST", "127.0.0.1")
-BASE = Path(os.environ.get("AGENCIA_BASE", "/opt/central/agencias"))
+BANCO_URL = os.environ.get("AGENCIA_BANCO_URL", "")
 SCRIPT = os.environ.get("AGENCIA_CLIENTES", "/opt/central/codigo/clientes.sh")
 COMANDO = os.environ.get("AGENCIA_COMANDO")  # só para testes locais: roda o script sem sudo
 PAINEL_HOST = os.environ.get("AGENCIA_PAINEL_HOST", "127.0.0.1")
@@ -66,7 +61,14 @@ RE_TOKEN = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
 _falhas: dict = {}
 _cache: dict = {}
 _cache_lock = threading.Lock()
-_lock = threading.RLock()
+_db = None
+
+
+def db() -> banco.Banco:
+    global _db
+    if _db is None:
+        _db = banco.Banco(BANCO_URL)
+    return _db
 
 
 class Erro(Exception):
@@ -83,77 +85,71 @@ def txt(v, n):
     return str(v or "").strip()[:n]
 
 
-# ---------------------------------------------------------------- arquivos
-class Trava:
-    """Trava da pasta da agência (vale entre threads e com o clientes.sh)."""
-    def __init__(self, pasta: Path):
-        self.pasta = pasta
-
-    def __enter__(self):
-        _lock.acquire()
-        self.f = None
-        if fcntl:
-            try:
-                self.f = open(self.pasta / ".trava", "a")
-                fcntl.flock(self.f, fcntl.LOCK_EX)
-            except OSError:
-                self.f = None
-        return self
-
-    def __exit__(self, *a):
-        if self.f:
-            self.f.close()
-        _lock.release()
-
-
-def ler_json(p: Path, padrao):
-    try:
-        return json.loads(p.read_text("utf-8"))
-    except Exception:
-        return padrao
-
-
-def gravar_json(p: Path, obj):
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), "utf-8")
-    os.chmod(tmp, 0o660)
-    os.replace(tmp, p)
-
-
-_mapa = {"em": 0, "hosts": {}}
+# ---------------------------------------------------------------- dados (Postgres)
+def _iso(v):
+    return v.isoformat(timespec="seconds") if isinstance(v, dt.datetime) else (v.isoformat() if isinstance(v, dt.date) else v)
 
 
 def agencia_do_host(host: str) -> str | None:
-    """Apelido da agência dona deste endereço (lista relida a cada 20 s)."""
+    """Apelido da agência dona deste endereço."""
     host = (host or "").split(":")[0].lower()
-    if time.time() - _mapa["em"] > 20:
-        hosts = {}
-        for c in BASE.glob("*/config.json"):
-            d = ler_json(c, {})
-            if d.get("dominio"):
-                hosts[d["dominio"].lower()] = c.parent.name
-        _mapa.update(em=time.time(), hosts=hosts)
-    return _mapa["hosts"].get(host)
+    if not host or len(host) > 200:
+        return None
+    r = db().um("SELECT apelido FROM agencias WHERE dominio = %s", (host,))
+    return r["apelido"] if r else None
 
 
 def config(ag: str) -> dict:
-    return ler_json(BASE / ag / "config.json", {})
+    """Agência + canais (com porta e chave do painel de cada um) + marca."""
+    a = db().um("""SELECT apelido, nome, dominio, limite, dominio_canais, teste_ate, cortesia, contato, cor, logo_tipo
+                   FROM agencias WHERE apelido = %s""", (ag,))
+    if not a:
+        return {}
+    canais = {r["canal"]: {"porta": r["porta"], "chave": r["chave"], "dominio": r["dominio"], "nome": r["nome"],
+                           "status": r["status"], "nivel": r["nivel"]}
+              for r in db().todos("SELECT canal, porta, chave, dominio, nome, status, nivel FROM agencia_canais WHERE agencia = %s ORDER BY pedido_em, canal", (ag,))}
+    return {"apelido": a["apelido"], "nome": a["nome"], "dominio": a["dominio"], "limite": a["limite"],
+            "dominio_canais": a["dominio_canais"], "teste_ate": _iso(a["teste_ate"]) or "", "cortesia": a["cortesia"],
+            "contato": a["contato"], "canais": canais, "marca": {"cor": a["cor"], "logo": a["logo_tipo"]}}
 
 
-def dados(ag: str) -> dict:
-    d = ler_json(BASE / ag / "dados.json", {})
-    d.setdefault("membros", [])
-    d.setdefault("marca", {})
-    return d
+_COLS_M = "id, nome, email, papel, todos_canais, hash, v, convite, convite_ate, criado_em, ultimo_acesso"
 
 
-def alterar_dados(ag: str, fn):
-    pasta = BASE / ag
-    with Trava(pasta):
-        d = dados(ag)
-        r = fn(d)
-        gravar_json(pasta / "dados.json", d)
-    return r
+def _membro(r: dict, canais: list[str]) -> dict:
+    return {"id": r["id"], "nome": r["nome"], "email": r["email"], "papel": r["papel"],
+            "canais": "todos" if r["todos_canais"] else canais, "hash": r["hash"], "v": r["v"], "convite": r["convite"],
+            "convite_ate": r["convite_ate"].timestamp() if r["convite_ate"] else 0,
+            "criado_em": _iso(r["criado_em"]), "ultimo_acesso": _iso(r["ultimo_acesso"])}
+
+
+def membros(ag: str) -> list[dict]:
+    cs = {}
+    for r in db().todos("SELECT membro, canal FROM membro_canais WHERE agencia = %s ORDER BY canal", (ag,)):
+        cs.setdefault(r["membro"], []).append(r["canal"])
+    return [_membro(r, cs.get(r["id"], [])) for r in db().todos(f"SELECT {_COLS_M} FROM membros WHERE agencia = %s ORDER BY criado_em, id", (ag,))]
+
+
+def membro_por(ag: str, campo: str, valor) -> dict | None:
+    if campo not in ("id", "email", "convite"):
+        raise ValueError(campo)
+    cond = "lower(email) = lower(%s) AND email <> ''" if campo == "email" else f"{campo} = %s"
+    r = db().um(f"SELECT {_COLS_M} FROM membros WHERE agencia = %s AND {cond}", (ag, valor))
+    if not r:
+        return None
+    cs = [x["canal"] for x in db().todos("SELECT canal FROM membro_canais WHERE membro = %s ORDER BY canal", (r["id"],))]
+    return _membro(r, cs)
+
+
+def gravar_canais_do_membro(cur, ag: str, mid: str, canais):
+    """canais: "todos" ou lista de apelidos (só os que são da agência entram)."""
+    cur.execute("UPDATE membros SET todos_canais = %s WHERE id = %s AND agencia = %s", (canais == "todos", mid, ag))
+    cur.execute("DELETE FROM membro_canais WHERE membro = %s", (mid,))
+    if canais != "todos":
+        for c in canais:
+            cur.execute("""INSERT INTO membro_canais (membro, agencia, canal)
+                           SELECT %s, %s, %s WHERE EXISTS (SELECT 1 FROM agencia_canais WHERE agencia = %s AND canal = %s)
+                           ON CONFLICT DO NOTHING""", (mid, ag, c, ag, c))
 
 
 def teste_agencia(cfg: dict) -> dict | None:
@@ -193,7 +189,7 @@ def ler_sessao(valor: str, ag: str) -> dict | None:
         s = json.loads(base64.urlsafe_b64decode(corpo))
         if s["e"] <= time.time() or s["a"] != ag:
             return None
-        m = next((x for x in dados(ag)["membros"] if x["id"] == s["m"]), None)
+        m = membro_por(ag, "id", s["m"]) if RE_ID.match(str(s.get("m", ""))) else None
         if not m or not m.get("hash") or m.get("v", 0) != s.get("v"):
             return None
         return m
@@ -214,10 +210,10 @@ def membro_publico(m: dict) -> dict:
             "criado_em": m.get("criado_em"), "ultimo_acesso": m.get("ultimo_acesso")}
 
 
-def novo_convite(m: dict) -> str:
-    m["convite"] = secrets.token_urlsafe(24)
-    m["convite_ate"] = int(time.time()) + 7 * 86400
-    return m["convite"]
+def novo_convite(cur, mid: str) -> str:
+    tok = secrets.token_urlsafe(24)
+    cur.execute("UPDATE membros SET convite = %s, convite_ate = now() + interval '7 days' WHERE id = %s", (tok, mid))
+    return tok
 
 
 # ---------------------------------------------------------------- canais
@@ -270,12 +266,12 @@ def script(*args, timeout=600) -> str:
 
 def passe(info: dict, m: dict, ag: str, cfg: dict, ir: str = "", atual: str = "") -> str:
     """Passe de uso único para abrir o painel do canal já logado (assinado com a chave do canal)."""
-    d = dados(ag)
+    marca = cfg.get("marca") or {}
     ro = m["papel"] == "leitura"
     canais = [[c, (cfg["canais"][c].get("nome") or c)] for c in canais_do_membro(cfg, m)][:40]
     corpo = {"n": m.get("nome") or "Agência", "e": int(time.time()) + 60, "r": secrets.token_hex(12), "ro": ro, "ir": ir,
              "ag": {"n": cfg.get("nome", ""), "u": f"https://{cfg['dominio']}/", "c": canais,
-                    "cor": d["marca"].get("cor", ""), "logo": bool(d["marca"].get("logo")), "a": atual}}
+                    "cor": marca.get("cor", ""), "logo": bool(marca.get("logo")), "a": atual}}
     b = base64.urlsafe_b64encode(json.dumps(corpo, ensure_ascii=False).encode()).decode()
     return b + "." + hmac.new(info["chave"].encode(), b"sso:" + b.encode(), hashlib.sha256).hexdigest()
 
@@ -368,8 +364,7 @@ class Agencia(BaseHTTPRequestHandler):
                 raise Erro(403, "Pedido recusado.")  # barra formulários de outros sites (CSRF)
             p = partes[1:]
             if p == ["publico"]:
-                d = dados(ag)
-                return self.responder(200, {"nome": cfg.get("nome", ""), "cor": d["marca"].get("cor", ""), "logo": bool(d["marca"].get("logo"))})
+                return self.responder(200, {"nome": cfg.get("nome", ""), "cor": cfg["marca"]["cor"], "logo": bool(cfg["marca"]["logo"])})
             if p == ["login"] and metodo == "POST":
                 return self.login(ag)
             if len(p) == 2 and p[0] == "convite":
@@ -418,13 +413,13 @@ class Agencia(BaseHTTPRequestHandler):
             raise Erro(429, "Muitas tentativas. Espere 15 minutos.")
         d = self.corpo()
         email, senha = txt(d.get("email"), 200).lower(), str(d.get("senha", ""))
-        m = next((x for x in dados(ag)["membros"] if x.get("email", "").lower() == email and x.get("hash")), None)
-        if not m or not confere_hash(senha, m["hash"]):
+        m = membro_por(ag, "email", email) if email else None
+        if not m or not m.get("hash") or not confere_hash(senha, m["hash"]):
             _falhas[ip] = recentes + [agora]
             time.sleep(1)
             raise Erro(401, "E-mail ou senha errados.")
         _falhas.pop(ip, None)
-        alterar_dados(ag, lambda dd: [x.update(ultimo_acesso=agora_iso()) for x in dd["membros"] if x["id"] == m["id"]])
+        db().executar("UPDATE membros SET ultimo_acesso = now() WHERE id = %s", (m["id"],))
         self.responder(200, {"ok": True}, {"Set-Cookie": self.cookie(ag, m)})
 
     def cookie(self, ag, m):
@@ -433,8 +428,7 @@ class Agencia(BaseHTTPRequestHandler):
     def convite(self, ag, cfg, token, metodo):
         if not RE_TOKEN.match(token):
             raise Erro(404, "Convite inválido.")
-        dd = dados(ag)
-        m = next((x for x in dd["membros"] if x.get("convite") and hmac.compare_digest(x["convite"], token)), None)
+        m = membro_por(ag, "convite", token)
         if not m or m.get("convite_ate", 0) < time.time():
             raise Erro(404, "Este convite não vale mais. Peça um link novo para quem te convidou.")
         if metodo == "GET":
@@ -451,15 +445,16 @@ class Agencia(BaseHTTPRequestHandler):
         if len(senha) < 8:
             raise Erro(400, "A senha precisa de pelo menos 8 caracteres.")
 
-        def f(dd):
-            if any(x["id"] != m["id"] and x.get("email", "").lower() == email for x in dd["membros"]):
-                raise Erro(409, "Já existe outra pessoa com esse e-mail nesta agência.")
-            for x in dd["membros"]:
-                if x["id"] == m["id"]:
-                    x.update(nome=nome, email=email, hash=hash_senha(senha), v=x.get("v", 0) + 1, ultimo_acesso=agora_iso())
-                    x.pop("convite", None); x.pop("convite_ate", None)
-                    return dict(x)
-        novo = alterar_dados(ag, f)
+        outro = membro_por(ag, "email", email)
+        if outro and outro["id"] != m["id"]:
+            raise Erro(409, "Já existe outra pessoa com esse e-mail nesta agência.")
+        n = db().executar("""UPDATE membros SET nome = %s, email = %s, hash = %s, v = v + 1, ultimo_acesso = now(),
+                                    convite = NULL, convite_ate = NULL
+                              WHERE id = %s AND agencia = %s AND convite = %s AND convite_ate > now()""",
+                          (nome, email, hash_senha(senha), m["id"], ag, token))
+        if n != 1:  # outro pedido usou o convite no mesmo instante
+            raise Erro(404, "Este convite não vale mais. Peça um link novo para quem te convidou.")
+        novo = membro_por(ag, "id", m["id"])
         self.responder(200, {"ok": True}, {"Set-Cookie": self.cookie(ag, novo)})
 
     def trocar_senha(self, ag, m):
@@ -470,20 +465,15 @@ class Agencia(BaseHTTPRequestHandler):
         if len(nova) < 8:
             raise Erro(400, "A senha nova precisa de pelo menos 8 caracteres.")
 
-        def f(dd):
-            for x in dd["membros"]:
-                if x["id"] == m["id"]:
-                    x.update(hash=hash_senha(nova), v=x.get("v", 0) + 1)
-                    return dict(x)
-        novo = alterar_dados(ag, f)
+        db().executar("UPDATE membros SET hash = %s, v = v + 1 WHERE id = %s", (hash_senha(nova), m["id"]))
+        novo = membro_por(ag, "id", m["id"])
         self.responder(200, {"ok": True}, {"Set-Cookie": self.cookie(ag, novo)})
 
     def eu(self, ag, cfg, m):
-        d = dados(ag)
         return {"id": m["id"], "nome": m.get("nome", ""), "email": m.get("email", ""), "papel": m["papel"],
                 "agencia": {"nome": cfg.get("nome", ""), "limite": int(cfg.get("limite") or 5), "usados": len(cfg.get("canais") or {}),
                             "teste": teste_agencia(cfg), "cortesia": bool(cfg.get("cortesia")), "contato": cfg.get("contato", "")},
-                "marca": {"cor": d["marca"].get("cor", ""), "logo": bool(d["marca"].get("logo"))},
+                "marca": {"cor": cfg["marca"]["cor"], "logo": bool(cfg["marca"]["logo"])},
                 "canais": [{"apelido": c, "nome": cfg["canais"][c].get("nome") or c, "dominio": cfg["canais"][c].get("dominio")}
                            for c in canais_do_membro(cfg, m)]}
 
@@ -558,9 +548,9 @@ class Agencia(BaseHTTPRequestHandler):
                 return "todos"
             if not isinstance(v, list):
                 raise Erro(400, "Escolha os canais.")
-            return [c for c in v if c in todos]
+            return [c for c in v if isinstance(c, str) and c in todos]
         if not p and metodo == "GET":
-            return self.responder(200, {"membros": [membro_publico(x) for x in dados(ag)["membros"]]})
+            return self.responder(200, {"membros": [membro_publico(x) for x in membros(ag)]})
         if not p and metodo == "POST":
             d = self.corpo()
             nome, email, papel = txt(d.get("nome"), 40), txt(d.get("email"), 200).lower(), d.get("papel")
@@ -571,68 +561,60 @@ class Agencia(BaseHTTPRequestHandler):
             canais = canais_validos(d.get("canais"))
             if not canais:
                 raise Erro(400, "Marque pelo menos um canal.")
-            novo = {"id": secrets.token_hex(8), "nome": nome, "email": email, "papel": papel, "canais": canais, "criado_em": agora_iso(), "v": 0}
-            tok = novo_convite(novo)
-
-            def f(dd):
-                if len(dd["membros"]) >= 50:
+            mid = secrets.token_hex(8)
+            with db().tx() as cur:
+                cur.execute("SELECT count(*) AS n FROM membros WHERE agencia = %s", (ag,))
+                if cur.fetchone()["n"] >= 50:
                     raise Erro(409, "Limite de 50 pessoas na equipe.")
-                if email and any(x.get("email", "").lower() == email for x in dd["membros"]):
-                    raise Erro(409, "Já existe alguém com esse e-mail.")
-                dd["membros"].append(novo)
-            alterar_dados(ag, f)
-            return self.responder(200, {"ok": True, "link": f"https://{cfg['dominio']}/convite/{tok}", "membro": membro_publico(novo)})
+                if email:
+                    cur.execute("SELECT 1 FROM membros WHERE agencia = %s AND lower(email) = %s", (ag, email))
+                    if cur.fetchone():
+                        raise Erro(409, "Já existe alguém com esse e-mail.")
+                cur.execute("INSERT INTO membros (id, agencia, nome, email, papel) VALUES (%s,%s,%s,%s,%s)", (mid, ag, nome, email, papel))
+                gravar_canais_do_membro(cur, ag, mid, canais)
+                tok = novo_convite(cur, mid)
+            return self.responder(200, {"ok": True, "link": f"https://{cfg['dominio']}/convite/{tok}", "membro": membro_publico(membro_por(ag, "id", mid))})
         if len(p) >= 1 and RE_ID.match(p[0]):
             mid = p[0]
             if mid == m["id"] and (metodo == "DELETE" or p[1:] == []):
                 raise Erro(400, "Você não pode mudar ou remover a si mesmo.")
-
-            def achar(dd):
-                x = next((x for x in dd["membros"] if x["id"] == mid), None)
-                if not x:
-                    raise Erro(404, "Pessoa não encontrada.")
-                return x
+            x = membro_por(ag, "id", mid)
+            if not x:
+                raise Erro(404, "Pessoa não encontrada.")
             if metodo == "DELETE" and len(p) == 1:
-                def f(dd):
-                    x = achar(dd)
-                    if x["papel"] == "dono" and sum(1 for y in dd["membros"] if y["papel"] == "dono") <= 1:
+                with db().tx() as cur:
+                    cur.execute("SELECT id FROM membros WHERE agencia = %s AND papel = 'dono' FOR UPDATE", (ag,))
+                    donos = [r["id"] for r in cur.fetchall()]
+                    if x["papel"] == "dono" and len(donos) <= 1:
                         raise Erro(400, "A agência precisa de pelo menos um dono.")
-                    dd["membros"].remove(x)
-                alterar_dados(ag, f)
+                    cur.execute("DELETE FROM membros WHERE id = %s AND agencia = %s", (mid, ag))
                 return self.responder(200, {"ok": True})
             if metodo == "POST" and p[1:] == ["convite"]:
-                def f(dd):
-                    x = achar(dd)
-                    return novo_convite(x)
-                tok = alterar_dados(ag, f)
+                with db().tx() as cur:
+                    tok = novo_convite(cur, mid)
                 return self.responder(200, {"ok": True, "link": f"https://{cfg['dominio']}/convite/{tok}"})
             if metodo == "POST" and len(p) == 1:
                 d = self.corpo()
-
-                def f(dd):
-                    x = achar(dd)
-                    if x["papel"] == "dono":
-                        raise Erro(400, "O papel de dono não muda por aqui.")
+                if x["papel"] == "dono":
+                    raise Erro(400, "O papel de dono não muda por aqui.")
+                with db().tx() as cur:
                     if d.get("papel") in ("editor", "leitura"):
-                        x["papel"] = d["papel"]
+                        cur.execute("UPDATE membros SET papel = %s WHERE id = %s AND agencia = %s", (d["papel"], mid, ag))
                     if "canais" in d:
                         c = canais_validos(d["canais"])
                         if not c:
                             raise Erro(400, "Marque pelo menos um canal.")
-                        x["canais"] = c
-                    return membro_publico(x)
-                return self.responder(200, {"ok": True, "membro": alterar_dados(ag, f)})
+                        gravar_canais_do_membro(cur, ag, mid, c)
+                return self.responder(200, {"ok": True, "membro": membro_publico(membro_por(ag, "id", mid))})
         raise Erro(404, "Não encontrado.")
 
     # ---- marca
     def logo(self, ag):
-        d = dados(ag)
-        tipo = d["marca"].get("logo")
-        p = BASE / ag / "logo"
-        if not tipo or not p.is_file():
+        r = db().um("SELECT logo, logo_tipo FROM agencias WHERE apelido = %s", (ag,))
+        if not r or not r["logo"] or not r["logo_tipo"]:
             raise Erro(404, "Sem logo.")
-        self.responder(200, bruto=p.read_bytes(), tipo=tipo, cab={"Cache-Control": "public, max-age=300",
-                                                                  "Cross-Origin-Resource-Policy": "cross-origin"})
+        self.responder(200, bruto=bytes(r["logo"]), tipo=r["logo_tipo"], cab={"Cache-Control": "public, max-age=300",
+                                                                             "Cross-Origin-Resource-Policy": "cross-origin"})
 
     def marca(self, ag, m, metodo, p):
         if m["papel"] != "dono":
@@ -641,7 +623,7 @@ class Agencia(BaseHTTPRequestHandler):
             cor = self.corpo().get("cor", "")
             if cor not in CORES and cor != "":
                 raise Erro(400, "Cor inválida.")
-            alterar_dados(ag, lambda dd: dd["marca"].update(cor=cor))
+            db().executar("UPDATE agencias SET cor = %s WHERE apelido = %s", (cor, ag))
             return self.responder(200, {"ok": True})
         if p == ["logo"] and metodo == "POST":
             bruto = self.corpo(limite=3_000_000)
@@ -655,15 +637,10 @@ class Agencia(BaseHTTPRequestHandler):
                 tipo = "image/webp"
             else:
                 raise Erro(400, "Use PNG, JPG ou WEBP (até 3 MB).")
-            with Trava(BASE / ag):
-                tmp = BASE / ag / "logo.tmp"
-                tmp.write_bytes(bruto)
-                os.replace(tmp, BASE / ag / "logo")
-            alterar_dados(ag, lambda dd: dd["marca"].update(logo=tipo))
+            db().executar("UPDATE agencias SET logo = %s, logo_tipo = %s WHERE apelido = %s", (bruto, tipo, ag))
             return self.responder(200, {"ok": True})
         if p == ["logo"] and metodo == "DELETE":
-            alterar_dados(ag, lambda dd: dd["marca"].pop("logo", None))
-            (BASE / ag / "logo").unlink(missing_ok=True)
+            db().executar("UPDATE agencias SET logo = NULL, logo_tipo = NULL WHERE apelido = %s", (ag,))
             return self.responder(200, {"ok": True})
         raise Erro(404, "Não encontrado.")
 
@@ -671,7 +648,8 @@ class Agencia(BaseHTTPRequestHandler):
 def main():
     if len(CHAVE) < 32:
         raise SystemExit("Defina AGENCIA_CHAVE com pelo menos 32 caracteres aleatórios.")
-    BASE.mkdir(parents=True, exist_ok=True)
+    if not BANCO_URL:
+        raise SystemExit("Defina AGENCIA_BANCO_URL (banco da Central: bash clientes.sh banco-instalar).")
     srv = ThreadingHTTPServer((HOST, PORTA), Agencia)
     srv.daemon_threads = True
     print(f"Agências em http://{HOST}:{PORTA}", flush=True)

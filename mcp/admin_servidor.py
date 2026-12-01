@@ -7,7 +7,8 @@ Variáveis (ficam em /opt/central/adm.env):
     ADMIN_SENHA     senha de entrada
     ADMIN_CHAVE     texto aleatório que assina o login
     ADMIN_PORTA     porta local (padrão 8890)
-    ADMIN_DADOS     pasta do registro de ações do ADM
+    ADMIN_BANCO_URL Postgres da Central (usuário central_adm): registro de ações do ADM
+    ADMIN_DADOS     pasta do registro antigo (só se não houver banco)
     ADMIN_CLIENTES  caminho do clientes.sh (padrão /opt/central/codigo/clientes.sh)
 """
 import base64
@@ -24,6 +25,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import banco
+
 AQUI = Path(__file__).resolve().parent
 PAGINA = AQUI / "admin" / "index.html"
 SENHA = os.environ.get("ADMIN_SENHA", "")
@@ -32,6 +35,17 @@ PORTA = int(os.environ.get("ADMIN_PORTA", 8890))
 HOST = os.environ.get("ADMIN_HOST", "127.0.0.1")
 DADOS = Path(os.environ.get("ADMIN_DADOS", AQUI / "adm-dados"))
 SCRIPT = os.environ.get("ADMIN_CLIENTES", "/opt/central/codigo/clientes.sh")
+BANCO_URL = os.environ.get("ADMIN_BANCO_URL", "")
+_db = None
+
+
+def db() -> banco.Banco:
+    global _db
+    if _db is None:
+        _db = banco.Banco(BANCO_URL)
+    return _db
+
+
 COMANDO = os.environ.get("ADMIN_COMANDO")  # só para testes locais: roda o script sem sudo
 COOKIE = "adm_sessao"
 SESSAO_HORAS = 12
@@ -71,6 +85,9 @@ def script_json(*args):
 
 
 def registrar(acao, alvo, ip):
+    if BANCO_URL:
+        db().executar("INSERT INTO registro_adm (acao, alvo, ip) VALUES (%s, %s, %s)", (str(acao)[:200], str(alvo)[:200], str(ip)[:60]))
+        return
     DADOS.mkdir(parents=True, exist_ok=True)
     p = DADOS / "registro.json"
     with _trava:
@@ -224,6 +241,10 @@ class Adm(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 return self.responder(200, {"ok": True})
         if p == ["registro"] and metodo == "GET":
+            if BANCO_URL:
+                l = [{"em": r["em"].isoformat(timespec="seconds"), "acao": r["acao"], "alvo": r["alvo"], "ip": r["ip"]}
+                     for r in db().todos("SELECT em, acao, alvo, ip FROM registro_adm ORDER BY n DESC LIMIT 300")]
+                return self.responder(200, {"itens": l})
             try:
                 l = json.loads((DADOS / "registro.json").read_text("utf-8"))
             except Exception:

@@ -182,8 +182,32 @@ qualquer canal já logado. Cada canal continua sendo um cliente da seção F, co
    os canais dela. Limite de canais: `agencia-limite`.
 
 Por dentro: um serviço só (`central-agencia`, porta 8891, usuário `centralag`) atende todas as agências; os dados
-ficam em `/opt/central/agencias/<apelido>/`. O resumo de cada canal vem pela rede interna da VPS com uma chave
+ficam no banco (seção I). O resumo de cada canal vem pela rede interna da VPS com uma chave
 combinada (`PAINEL_AGENCIA_CHAVE` no `.env` do canal), e a entrada no canal usa um passe assinado de 60 s e uso único.
+
+## I. Banco de dados (Postgres no Docker)
+
+Desde 01/12/2026 a Central guarda no Postgres: agências, equipe das agências, canais de cada agência com a
+aprovação e o nível que o canal escolheu, chamados de suporte e o registro do ADM. O resto (tokens, cache,
+recados, avaliações, envios) continua em arquivos por enquanto (etapa 2).
+
+- **Instalação:** automática no próximo `atualizar-painel` (instala o Docker se faltar, sobe o container
+  `central-postgres`, cria as tabelas e passa os JSON antigos para o banco). Se o banco não subir, o
+  atualizar para antes de mexer no código, e tudo continua como estava. Os JSON importados ficam como
+  `*.migrado` (cópia de segurança).
+- **Só dentro da VPS:** o Postgres escuta em `127.0.0.1` (porta em `/opt/central/postgres/porta`, normalmente 5432).
+  Nada fica aberto para a internet.
+- **Cada um com seu usuário de banco:** cada painel de canal tem o próprio (`canal_<apelido>`) e só vê os próprios
+  chamados e o próprio pedido de agência; o site das agências não lê chamados nem muda limite/plano; o ADM só
+  grava o registro dele. Senhas nos `.env` de cada serviço; a do superusuário em `/opt/central/postgres/` (só root).
+- **Backup:** todo dia às 03:30 em `/opt/central/backups/` (últimos 14 dias). Na hora: `bash clientes.sh banco-backup`.
+  Restaurar (troca o que está no banco pelo backup; pare os serviços antes e ligue depois):
+  `systemctl stop central-agencia central-adm 'central-painel@*'` e então
+  `gunzip -c /opt/central/backups/postgres-AAAA-MM-DD-HHMM.sql.gz | docker exec -i central-postgres psql -U postgres -d postgres`
+  e `systemctl start central-agencia central-adm` + `bash clientes.sh atualizar` (religa os painéis).
+- **Outros projetos:** `bash clientes.sh banco-novo meuprojeto` cria um banco separado (com usuário próprio, sem
+  acesso ao da Central) e mostra o endereço. `banco-listar` mostra os bancos; `banco-senha <nome>` troca a senha.
+- **Olhar os dados:** `docker exec -it central-postgres psql -U postgres -d central` (`\dt` lista as tabelas).
 
 ## Comandos úteis na VPS
 

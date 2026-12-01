@@ -1,7 +1,8 @@
 """Testes unitários: assinaturas de login, passe da agência, limpeza de dados vindos de fora.
 
 Rodar (na pasta mcp/):  python3 -m unittest discover -s testes -v
-Não precisa de Google, Meta, internet nem root.
+Não precisa de Google, Meta nem internet. Os testes de sessão da agência sobem um Postgres temporário
+(testes/pg_local.py) e são pulados se não houver Postgres/psycopg.
 """
 import base64
 import hashlib
@@ -16,13 +17,15 @@ from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(AQUI))
+sys.path.insert(0, str(AQUI / "testes"))
 _tmp = tempfile.mkdtemp(prefix="painel-teste-")
 os.environ.update(PAINEL_SENHA="senha-comum-123", PAINEL_CHAVE="c" * 64, PAINEL_DADOS=_tmp,
-                  PAINEL_AGENCIA_CHAVE="chave-do-canal-" + "k" * 30, AGENCIA_CHAVE="a" * 64,
-                  AGENCIA_BASE=tempfile.mkdtemp(prefix="agencias-teste-"))
+                  PAINEL_AGENCIA_CHAVE="chave-do-canal-" + "k" * 30, AGENCIA_CHAVE="a" * 64)
 
 import painel_servidor as ps  # noqa: E402
 import agencia_servidor as ags  # noqa: E402
+import banco  # noqa: E402
+import pg_local  # noqa: E402
 
 
 def _b64(obj):
@@ -79,8 +82,7 @@ class PasseDaAgencia(unittest.TestCase):
         self.assertIsNone(ps.confere_passe("x" * 7000))
 
     def test_passe_gerado_pela_agencia_e_aceito_pelo_painel(self):
-        cfg = {"nome": "Ag", "dominio": "ag.ex.com", "canais": {"c1": {"chave": ps.AGENCIA_CHAVE, "nome": "C1"}}}
-        (ags.BASE / "ag1").mkdir(parents=True, exist_ok=True)
+        cfg = {"nome": "Ag", "dominio": "ag.ex.com", "canais": {"c1": {"chave": ps.AGENCIA_CHAVE, "nome": "C1"}}, "marca": {"cor": "azul", "logo": None}}
         m = {"id": "1" * 16, "nome": "Ana", "papel": "leitura"}
         d = ps.confere_passe(ags.passe(cfg["canais"]["c1"], m, "ag1", cfg, "", "c1"))
         self.assertIsNotNone(d)
@@ -98,30 +100,51 @@ class PasseDaAgencia(unittest.TestCase):
 
 
 class SessaoDaAgencia(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        motivo = pg_local.disponivel()
+        if motivo:
+            raise unittest.SkipTest(motivo)
+        cls.pg = pg_local.PgLocal()
+        banco.preparar(cls.pg.url_super)
+        ags._db = banco.Banco(cls.pg.url_super)  # superusuário: aqui só importa a lógica de sessão
+
+    @classmethod
+    def tearDownClass(cls):
+        ags._db.fechar()
+        ags._db = None
+        cls.pg.parar()
+
     def setUp(self):
-        for ag in ("ag1", "ag2"):
-            p = ags.BASE / ag
-            p.mkdir(parents=True, exist_ok=True)
-            (p / "dados.json").write_text(json.dumps({"membros": [{"id": "a" * 16, "papel": "dono", "hash": ags.hash_senha("x" * 8), "v": 1}]}))
+        with ags.db().tx() as cur:
+            cur.execute("TRUNCATE agencias CASCADE")
+            for ag in ("ag1", "ag2"):
+                cur.execute("INSERT INTO agencias (apelido, nome, dominio) VALUES (%s, %s, %s)", (ag, ag, ag + ".test"))
+            cur.execute("INSERT INTO membros (id, agencia, papel, hash, v) VALUES (%s, 'ag1', 'dono', %s, 1)", ("a" * 16, ags.hash_senha("x" * 8)))
 
     def test_cookie_de_uma_agencia_nao_vale_em_outra(self):
-        m = ags.dados("ag1")["membros"][0]
+        m = ags.membro_por("ag1", "id", "a" * 16)
         ck = ags.assinar("ag1", m)
         self.assertIsNotNone(ags.ler_sessao(ck, "ag1"))
         self.assertIsNone(ags.ler_sessao(ck, "ag2"))
 
     def test_trocar_senha_derruba_sessoes(self):
-        m = dict(ags.dados("ag1")["membros"][0])
-        ck = ags.assinar("ag1", m)
-        ags.alterar_dados("ag1", lambda d: d["membros"][0].update(v=2))
+        ck = ags.assinar("ag1", ags.membro_por("ag1", "id", "a" * 16))
+        ags.db().executar("UPDATE membros SET v = v + 1")
         self.assertIsNone(ags.ler_sessao(ck, "ag1"))
 
     def test_pessoa_removida_perde_acesso(self):
-        m = dict(ags.dados("ag1")["membros"][0])
-        ck = ags.assinar("ag1", m)
-        ags.alterar_dados("ag1", lambda d: d["membros"].clear())
+        ck = ags.assinar("ag1", ags.membro_por("ag1", "id", "a" * 16))
+        ags.db().executar("DELETE FROM membros")
         self.assertIsNone(ags.ler_sessao(ck, "ag1"))
 
+    def test_agencia_pelo_endereco(self):
+        self.assertEqual(ags.agencia_do_host("AG1.test:443"), "ag1")
+        self.assertIsNone(ags.agencia_do_host("ag1.test' OR '1'='1"))
+        self.assertIsNone(ags.agencia_do_host(""))
+
+
+class RegrasDaEquipe(unittest.TestCase):
     def test_canais_por_papel(self):
         cfg = {"canais": {"a1": {}, "a2": {}}}
         self.assertEqual(ags.canais_do_membro(cfg, {"papel": "dono"}), ["a1", "a2"])

@@ -39,6 +39,13 @@
 #   bash clientes.sh agencia-listar                                   lista as agências e os canais
 #   (o painel ADM usa também: agencia-json)
 #
+# Banco de dados (Postgres num container Docker, só dentro da VPS; o atualizar instala sozinho):
+#   bash clientes.sh banco-instalar                                   instala/confere o Postgres, migra os JSON antigos
+#   bash clientes.sh banco-backup                                     backup agora (roda sozinho todo dia às 03:30)
+#   bash clientes.sh banco-novo <nome>                                banco separado para outro projeto (mostra o endereço)
+#   bash clientes.sh banco-senha <nome>                               senha nova para o banco de outro projeto
+#   bash clientes.sh banco-listar                                     bancos e tamanhos
+#
 # <apelido>: letras minúsculas, números e hífen (ex.: contabil-silva). <dominio>: ex.: silva.seudominio.com.br
 # Antes do primeiro cliente: crie no Google Cloud um "ID do cliente OAuth" do tipo **Aplicativo da Web**
 # (README, seção F). O script pede o ID e a chave secreta uma vez e guarda em /opt/central/google-web.env.
@@ -47,7 +54,7 @@ set -euo pipefail
 BASE=/opt/central
 [[ $EUID -eq 0 ]] || { echo "Rode como root (ou com sudo)."; exit 1; }
 cd "$(dirname "$0")"
-ARQS=(comum.py servidor.py painel_servidor.py instagram.py cidades_br.json requirements.txt)
+ARQS=(comum.py servidor.py painel_servidor.py instagram.py banco.py cidades_br.json requirements.txt)
 
 copiar_codigo() {  # $1 = pasta do cliente
   local app=$1
@@ -177,7 +184,7 @@ ip_do_dominio() {  # pergunta direto a DNS públicos (o cache local da VPS pode 
 
 validar_apelido() {
   [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] || { echo "Apelido inválido: use 2 a 24 letras minúsculas, números ou hífen."; exit 1; }
-  case "$1" in codigo|venv|adm|adm-dados|agencias|site) echo "Esse apelido é reservado."; exit 1 ;; esac
+  case "$1" in codigo|venv|adm|adm-dados|agencias|site|postgres|backups) echo "Esse apelido é reservado."; exit 1 ;; esac
 }
 
 validar_texto() {  # texto que vai para o .env: sem aspas, $, crase, barra invertida nem quebra de linha
@@ -234,6 +241,93 @@ copiar_site() {  # página de apresentação (inicio.html + imagens em apresenta
   chmod -R a+rX,go-w $BASE/site
 }
 
+# ---------------------------------------------------------------- banco (Postgres no Docker)
+PGD=$BASE/postgres
+
+cb() {  # comandos do banco (central_banco.py), como superusuário; precisa do venv com psycopg
+  "$BASE/venv/bin/python" "$(pwd)/central_banco.py" "$@"
+}
+
+banco_instalado() { [[ -f $PGD/postgres.env ]] && docker container inspect central-postgres &>/dev/null; }
+
+banco_instalar() {  # instala o Docker e o container do Postgres (só em 127.0.0.1), prepara tabelas e backup
+  if ! command -v docker &>/dev/null; then
+    echo "Instalando o Docker..."
+    apt-get update -qq && apt-get install -y -qq docker.io >/dev/null
+  fi
+  systemctl enable --now docker >/dev/null
+  mkdir -p "$PGD/dados"; chmod 700 "$PGD"
+  if [[ ! -f $PGD/superusuario.env ]]; then
+    ( umask 077; printf 'POSTGRES_PASSWORD=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" > "$PGD/superusuario.env" )
+  fi
+  if [[ ! -f $PGD/porta ]]; then  # 5432, ou a próxima livre se já houver outro Postgres na VPS
+    local p=5432
+    while ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$p\$"; do p=$((p + 1)); done
+    echo "$p" > "$PGD/porta"
+  fi
+  local porta; porta=$(cat "$PGD/porta")
+  docker network inspect central &>/dev/null || docker network create central >/dev/null
+  if ! docker container inspect central-postgres &>/dev/null; then
+    echo "Subindo o Postgres (container central-postgres, porta $porta só nesta VPS)..."
+    docker run -d --name central-postgres --restart unless-stopped --network central \
+      -p "127.0.0.1:$porta:5432" --env-file "$PGD/superusuario.env" \
+      -v "$PGD/dados:/var/lib/postgresql/data" --shm-size 128m postgres:16-alpine >/dev/null
+  fi
+  docker start central-postgres >/dev/null
+  local i
+  for i in $(seq 90); do
+    docker exec central-postgres pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null && break
+    sleep 1
+  done
+  docker exec central-postgres pg_isready -q -h 127.0.0.1 -U postgres || { echo "O Postgres não subiu. Veja: docker logs central-postgres"; return 1; }
+  local su; su=$(grep '^POSTGRES_PASSWORD=' "$PGD/superusuario.env" | cut -d= -f2-)
+  ( umask 077; printf 'CENTRAL_BANCO_SU=postgresql://postgres:%s@127.0.0.1:%s/central\n' "$su" "$porta" > "$PGD/postgres.env" )
+  local saida; saida=$(cb preparar) || { echo "$saida"; return 1; }
+  cat > /etc/systemd/system/central-backup.service <<EOF
+[Unit]
+Description=Backup do Postgres da Central
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash $BASE/codigo/clientes.sh banco-backup
+EOF
+  cat > /etc/systemd/system/central-backup.timer <<'EOF'
+[Unit]
+Description=Backup diário do Postgres da Central (03:30 de Brasília)
+
+[Timer]
+OnCalendar=*-*-* 06:30:00 UTC
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now central-backup.timer >/dev/null
+}
+
+banco_migrar() {  # passa os JSON antigos (agências, vínculos, chamados, registro do ADM) para o banco
+  local saida; saida=$(cb migrar "$BASE") || { echo "$saida"; return 1; }
+  echo "  $saida"
+}
+
+banco_canal() {  # $1 cliente: usuário de banco próprio (só vê os próprios chamados e o próprio vínculo)
+  local e=$BASE/$1/.env u
+  [[ -f $e ]] || return 0
+  grep -q '^PAINEL_BANCO_URL=.' "$e" && return 0
+  u=$(cb papel-canal "$1") || { echo "$u"; return 1; }
+  def_env "$e" PAINEL_BANCO_URL "$u"
+}
+
+banco_servico() {  # $1 arquivo .env, $2 variável, $3 papel (central_agencia|central_adm)
+  [[ -f $1 ]] || return 0
+  grep -q "^$2=." "$1" && return 0
+  local u; u=$(cb papel-servico "$3") || { echo "$u"; return 1; }
+  def_env "$1" "$2" "$u"
+}
+
 # ---------------------------------------------------------------- plano Agência
 AGB=$BASE/agencias
 
@@ -241,41 +335,17 @@ validar_agencia() {
   [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] || { echo "Apelido da agência inválido: 2 a 24 letras minúsculas, números ou hífen."; exit 1; }
 }
 
-ag_existe() { validar_agencia "$1"; [[ -f $AGB/$1/config.json ]] || { echo "Agência '$1' não existe."; exit 1; }; }
+ag_existe() { validar_agencia "$1"; cb ag-existe "$1"; }
 
-ag_py() {  # $1 agência, $2 código python que altera "c" (config) e/ou "d" (dados); argumentos extras em A
-  local ag=$1 cod=$2; shift 2
-  python3 - "$AGB/$ag" "$cod" "$@" <<'PY'
-import fcntl, json, os, pwd, sys, time, secrets, datetime as dt
-pasta, cod, A = sys.argv[1], sys.argv[2], sys.argv[3:]
-def lj(p, padrao):
-    try: return json.load(open(p, encoding="utf-8"))
-    except Exception: return padrao
-def gj(p, obj, dono):
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False, indent=1)
-    try: g = pwd.getpwnam("centralag")
-    except KeyError: g = None
-    if g and os.geteuid() == 0: os.chown(tmp, 0 if dono == "root" else g.pw_uid, g.pw_gid)
-    os.chmod(tmp, 0o640 if dono == "root" else 0o660)
-    os.replace(tmp, p)
-os.makedirs(pasta, exist_ok=True)
-with open(os.path.join(pasta, ".trava"), "a") as tv:
-    fcntl.flock(tv, fcntl.LOCK_EX)
-    pc, pd = os.path.join(pasta, "config.json"), os.path.join(pasta, "dados.json")
-    c, d = lj(pc, {}), lj(pd, {"membros": [], "marca": {}})
-    c0, d0 = json.dumps(c, sort_keys=True), json.dumps(d, sort_keys=True)
-    exec(cod)
-    if json.dumps(c, sort_keys=True) != c0: gj(pc, c, "root")
-    if json.dumps(d, sort_keys=True) != d0: gj(pd, d, "centralag")
-PY
-}
+ag_campo() { cb ag-campo "$1" "$2"; }  # nome, dominio, limite, usados, dominio_canais, contato, cortesia, teste_ate
 
 env_de() { { grep "^$2=" "$BASE/$1/.env" || true; } | cut -d= -f2-; }  # vazio se a chave não existe (sem derrubar o set -e)
 
 agencia_instalar() {  # serviço único que atende todas as agências (porta 8891, usuário centralag)
   mkdir -p $BASE; chmod 711 $BASE
   instalar_codigo_central
+  garantir_venv
+  banco_instalado || banco_instalar
   id centralag &>/dev/null || useradd --system --home $AGB --shell /usr/sbin/nologin centralag
   mkdir -p $AGB; chown root:centralag $AGB; chmod 750 $AGB
   # a agência só pede canais que já existem e tira canais da lista; criar canal é só pelo ADM/terminal
@@ -287,6 +357,7 @@ agencia_instalar() {  # serviço único que atende todas as agências (porta 889
     ( umask 077; printf 'AGENCIA_CHAVE=%s\nAGENCIA_PORTA=8891\nAGENCIA_BASE=%s\nAGENCIA_CLIENTES=%s\n' \
       "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" "$AGB" "$BASE/codigo/clientes.sh" > $BASE/agencia.env )
   fi
+  banco_servico $BASE/agencia.env AGENCIA_BANCO_URL central_agencia
   chown root:centralag $BASE/agencia.env; chmod 640 $BASE/agencia.env
   cat > /etc/systemd/system/central-agencia.service <<EOF
 [Unit]
@@ -297,7 +368,7 @@ After=network-online.target
 User=centralag
 WorkingDirectory=$BASE/codigo
 EnvironmentFile=$BASE/agencia.env
-ExecStart=/usr/bin/python3 $BASE/codigo/agencia_servidor.py
+ExecStart=$BASE/venv/bin/python $BASE/codigo/agencia_servidor.py
 Restart=always
 RestartSec=5
 ProtectHome=true
@@ -330,55 +401,11 @@ EOF
   else certbot --nginx -d "$2" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
 }
 
-agencia_de_cliente() {  # imprime a agência de um cliente (vazio se nenhuma)
-  local c
-  for c in $AGB/*/config.json; do
-    [[ -f $c ]] || continue
-    if python3 -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1])).get("canais",{}) else 1)' "$c" "$1"; then
-      basename "$(dirname "$c")"
-    fi
-  done
-  return 0
-}
-
-vinculo_canal() {  # $1 cliente, $2 agência, $3 aprovado|pendente|apagar: grava dados/agencia.json do canal (o painel lê)
-  python3 - "$BASE/$1/dados" "$2" "$3" "$AGB/$2/config.json" "cl-$1" <<'PY'
-import datetime as dt, fcntl, json, os, pwd, sys
-pasta, ag, modo, cfgp, usuario = sys.argv[1:6]
-os.makedirs(pasta, exist_ok=True)
-arq = os.path.join(pasta, "agencia.json")
-with open(os.path.join(pasta, ".trava"), "a") as tv:  # mesma trava do painel do canal
-    fcntl.flock(tv, fcntl.LOCK_EX)
-    if modo == "apagar":
-        if os.path.exists(arq):
-            os.remove(arq)
-        sys.exit(0)
-    try: c = json.load(open(cfgp, encoding="utf-8"))
-    except Exception: c = {}
-    try: v = json.load(open(arq, encoding="utf-8"))
-    except Exception: v = {}
-    if v.get("agencia_apelido") == ag and v.get("status") == "aprovado" and modo == "pendente":
-        sys.exit(0)  # já aprovado por este canal: não pede de novo
-    agora = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    v = {"agencia_apelido": ag, "agencia": c.get("nome", ag), "agencia_dominio": c.get("dominio", ""), "pedido_em": agora,
-         "status": modo, "nivel": "completo" if modo == "aprovado" else "leitura"}
-    if modo == "aprovado":
-        v.update(decidido_por="(criado pela agência)", decidido_em=agora)
-    tmp = arq + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f: json.dump(v, f, ensure_ascii=False)
-    try:
-        u = pwd.getpwnam(usuario); os.chown(tmp, u.pw_uid, u.pw_gid)
-    except KeyError:
-        pass
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, arq)
-PY
-}
+agencia_de_cliente() { cb ag-de-canal "$1"; }  # imprime a agência de um cliente (vazio se nenhuma)
 
 aplicar_plano_canal() {  # $1 agência, $2 cliente: copia o teste/cortesia da agência para o canal
-  local cfg=$AGB/$1/config.json e=$BASE/$2/.env cort ate
-  cort=$(python3 -c 'import json,sys; print("1" if json.load(open(sys.argv[1])).get("cortesia") else "")' "$cfg")
-  ate=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("teste_ate") or "")' "$cfg")
+  local e=$BASE/$2/.env cort ate
+  cort=$(ag_campo "$1" cortesia); ate=$(ag_campo "$1" teste_ate)
   if [[ -n "$cort" ]]; then def_env "$e" PAINEL_TESTE_ATE ""; def_env "$e" PAINEL_CORTESIA 1
   elif [[ -n "$ate" ]]; then def_env "$e" PAINEL_CORTESIA ""; def_env "$e" PAINEL_TESTE_ATE "$ate"
   else def_env "$e" PAINEL_CORTESIA ""; def_env "$e" PAINEL_TESTE_ATE ""; fi
@@ -429,6 +456,7 @@ PAINEL_GOOGLE_VOLTA=$(cat $BASE/google-volta 2>/dev/null || true)
 EOF
   aplicar_meta "$BASE/$AP/.env"
   umask 022
+  if banco_instalado; then banco_canal "$AP"; fi
   chown -R "cl-$AP:cl-$AP" "$BASE/$AP"; chmod 700 "$BASE/$AP"; chmod 600 "$BASE/$AP/.env"
   ligar "$AP"
   sleep 3
@@ -570,54 +598,15 @@ out.sort(key=lambda o: o.get("em", ""), reverse=True)
 print(json.dumps(out[:500], ensure_ascii=False))
 PY
   ;;
-tickets-json)  # chamados de suporte de todos os clientes
-  python3 - "$BASE" <<'PY'
-import json, os, sys, glob
-out = []
-for p in glob.glob(sys.argv[1] + "/*/dados/tickets.json"):
-    ap = os.path.basename(os.path.dirname(os.path.dirname(p)))
-    try:
-        for t in json.load(open(p, encoding="utf-8")):
-            out.append({**t, "cliente": ap})
-    except Exception:
-        pass
-out.sort(key=lambda t: (t.get("status") == "fechado", t.get("atualizado_em", "")), reverse=False)
-abertos = [t for t in out if t.get("status") != "fechado"]; fechados = [t for t in out if t.get("status") == "fechado"]
-abertos.sort(key=lambda t: t.get("atualizado_em", ""), reverse=True); fechados.sort(key=lambda t: t.get("atualizado_em", ""), reverse=True)
-print(json.dumps(abertos + fechados[:200], ensure_ascii=False))
-PY
+tickets-json)  # chamados de suporte de todos os clientes (no banco)
+  cb tickets-json
   ;;
 ticket)  # ticket <apelido> <id> responder|fechar|reabrir [texto em base64]   (usado pelo painel ADM)
   validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
   [[ "${3:-}" =~ ^[a-f0-9]{16}$ ]] || { echo "Chamado inválido."; exit 1; }
   [[ "${4:-}" =~ ^(responder|fechar|reabrir)$ ]] || { echo "Ação inválida."; exit 1; }
-  python3 - "$BASE/$2/dados" "$3" "$4" "${5:-}" <<'PY'
-import base64, datetime as dt, fcntl, json, os, sys
-pasta, id_, acao, b64 = sys.argv[1:5]
-texto = base64.b64decode(b64.encode()).decode("utf-8").strip()[:4000] if b64 else ""
-if acao == "responder" and not texto:
-    sys.exit("Escreva a resposta.")
-arq = os.path.join(pasta, "tickets.json")
-st = os.stat(pasta)
-with open(os.path.join(pasta, ".trava"), "a") as tv:  # mesma trava do painel do cliente
-    fcntl.flock(tv, fcntl.LOCK_EX)
-    l = json.load(open(arq, encoding="utf-8"))
-    agora = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    t = next((x for x in l if x.get("id") == id_), None)
-    if not t:
-        sys.exit("Chamado não encontrado.")
-    if acao == "responder":
-        t["msgs"].append({"de": "suporte", "autor": "Suporte", "texto": texto, "em": agora}); t["status"] = "respondido"
-    else:
-        t["status"] = "fechado" if acao == "fechar" else "aberto"
-    t["atualizado_em"] = agora
-    tmp = arq + ".adm.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(l, f, ensure_ascii=False)
-    os.chown(tmp, st.st_uid, st.st_gid); os.chmod(tmp, 0o600)
-    os.replace(tmp, arq)
-print(json.dumps({"ok": True, "item": t}, ensure_ascii=False))
-PY
+  [[ "${5:-}" =~ ^[A-Za-z0-9+/=]*$ ]] || { echo "Texto inválido."; exit 1; }
+  cb ticket "$2" "$3" "$4" "${5:-}"
   ;;
 info)  # senha comum e URL do conector (o ADM mostra só quando pedem)
   validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
@@ -693,6 +682,9 @@ adm-instalar)
       "$AS" "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" "$BASE/adm-dados" "$BASE/codigo/clientes.sh" > $BASE/adm.env
     umask 022
   fi
+  garantir_venv
+  banco_instalado || banco_instalar
+  banco_servico $BASE/adm.env ADMIN_BANCO_URL central_adm
   chown root:centraladm $BASE/adm.env; chmod 640 $BASE/adm.env
   cat > /etc/systemd/system/central-adm.service <<EOF
 [Unit]
@@ -703,7 +695,7 @@ After=network-online.target
 User=centraladm
 WorkingDirectory=$BASE/codigo
 EnvironmentFile=$BASE/adm.env
-ExecStart=/usr/bin/python3 $BASE/codigo/admin_servidor.py
+ExecStart=$BASE/venv/bin/python $BASE/codigo/admin_servidor.py
 Restart=always
 RestartSec=5
 ProtectHome=true
@@ -891,25 +883,16 @@ agencia-criar)
   [[ "$LIM" =~ ^[0-9]{1,3}$ && $LIM -ge 1 ]] || { echo "Limite de canais inválido."; exit 1; }
   [[ -n "$DCAN" ]] || DCAN=${DOM#*.}
   [[ "$DCAN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Domínio dos canais inválido."; exit 1; }
-  [[ ! -f $AGB/$AG/config.json ]] || { echo "Já existe uma agência '$AG'."; exit 1; }
+  agencia_instalar  # garante o serviço e o banco antes de criar
+  if cb ag-existe "$AG" >/dev/null; then echo "Já existe uma agência '$AG'."; exit 1; fi
   IP_VPS=$(curl -s4 https://api.ipify.org || true)
   IP_DNS=$(ip_do_dominio "$DOM")
   if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
     echo "O domínio $DOM aponta para '${IP_DNS:-nada}', mas a VPS é $IP_VPS. Crie o registro DNS tipo A e rode de novo."; exit 1
   fi
-  agencia_instalar
-  mkdir -p "$AGB/$AG"; chown root:centralag "$AGB/$AG"; chmod 2770 "$AGB/$AG"
   ATE=$(TZ=America/Sao_Paulo date -d "+$(( ${DIAS_TESTE:-30} - 1 )) days" +%F)
   CONT=$(cat $BASE/contato-padrao 2>/dev/null || true)
-  TOK=$(ag_py "$AG" '
-c.update(apelido=A[0], dominio=A[1], nome=A[2], limite=int(A[3]), dominio_canais=A[4], teste_ate=A[5], contato=A[6], canais={}, criado_em=dt.date.today().isoformat())
-tok = secrets.token_urlsafe(24)
-d["membros"] = [{"id": secrets.token_hex(8), "nome": "", "email": "", "papel": "dono", "canais": "todos", "v": 0,
-                 "criado_em": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "convite": tok, "convite_ate": int(time.time()) + 14 * 86400}]
-d.setdefault("marca", {})
-print(tok)
-' "$AG" "$DOM" "$NOME" "$LIM" "$DCAN" "$ATE" "$CONT")
-  chown root:centralag "$AGB/$AG/.trava"; chmod 660 "$AGB/$AG/.trava"
+  TOK=$(cb ag-criar "$AG" "$DOM" "$NOME" "$LIM" "$DCAN" "$ATE" "$CONT") || { echo "$TOK"; exit 1; }
   nginx_agencia "$AG" "$DOM"
   echo
   echo "================================================================"
@@ -931,9 +914,9 @@ agencia-pedir)
     if grep -qx "MCP_HOST_PUBLICO=$DOM" "$e"; then AP=$(basename "$(dirname "$e")"); break; fi
   done
   [[ -n "$AP" ]] || { echo "Não achei nenhum painel da Central com o endereço $DOM."; exit 1; }
-  read -r LIM USADOS JA < <(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); k=c.get("canais") or {}; print(int(c.get("limite") or 5), len(k), 1 if sys.argv[2] in k else 0)' "$AGB/$AG/config.json" "$AP")
-  [[ $JA == 1 || $USADOS -lt $LIM ]] || { echo "A agência já usa os $LIM canais do plano."; exit 1; }
+  LIM=$(ag_campo "$AG" limite); USADOS=$(ag_campo "$AG" usados)
   OUTRA=$(agencia_de_cliente "$AP")  # não conta para a agência qual outra agência cuida do canal
+  [[ "$OUTRA" == "$AG" || $USADOS -lt $LIM ]] || { echo "A agência já usa os $LIM canais do plano."; exit 1; }
   [[ -z "$OUTRA" || "$OUTRA" == "$AG" ]] || { echo "Este canal não está aceitando pedidos de agência agora."; exit 1; }
   bash "$0" agencia-ligar "$AG" "$AP" >&2
   echo "$AP"
@@ -946,23 +929,19 @@ agencia-ligar)
   CH=$(env_de "$AP" PAINEL_AGENCIA_CHAVE)
   [[ -n "$CH" ]] || CH=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
   def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE "$CH"
-  ag_py "$AG" 'c.setdefault("canais", {})[A[0]] = {"porta": int(A[1]), "chave": A[2], "dominio": A[3], "nome": A[4]}' \
-    "$AP" "$(env_de "$AP" PAINEL_PORTA)" "$CH" "$(env_de "$AP" MCP_HOST_PUBLICO)" "$(env_de "$AP" PAINEL_NOME)"
-  vinculo_canal "$AP" "$AG" "$MODO"
+  banco_canal "$AP"
+  ST=$(cb ag-ligar "$AG" "$AP" "$(env_de "$AP" PAINEL_PORTA)" "$CH" "$(env_de "$AP" MCP_HOST_PUBLICO)" "$(env_de "$AP" PAINEL_NOME)" "$MODO") || { echo "$ST"; exit 1; }
   systemctl restart "central-painel@$AP" 2>/dev/null || true
   if [[ $MODO == aprovado ]]; then echo "Cliente '$AP' agora aparece na agência '$AG' (acesso completo)."
+  elif [[ $ST == aprovado ]]; then echo "O canal '$AP' já tinha aprovado a agência '$AG'. Nada mudou."
   else echo "Pedido enviado: '$AP' aparece na agência '$AG' quando o canal aprovar no painel dele."; fi
   ;;
 agencia-desligar)
   AG=${2:-}; AP=${3:-}
   ag_existe "$AG"; validar_apelido "$AP"
-  ag_py "$AG" '
-c.get("canais", {}).pop(A[0], None)
-for m in d.get("membros", []):
-    if isinstance(m.get("canais"), list) and A[0] in m["canais"]: m["canais"].remove(A[0])
-' "$AP"
+  cb ag-desligar "$AG" "$AP"  # tira também das pessoas da equipe que tinham esse canal
   if [[ -f $BASE/$AP/.env ]]; then
-    def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE ""; vinculo_canal "$AP" "$AG" apagar
+    def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE ""
     systemctl restart "central-painel@$AP" 2>/dev/null || true
   fi
   echo "Cliente '$AP' saiu da agência '$AG' (o painel dele continua no ar)."
@@ -972,17 +951,17 @@ agencia-novo-canal)
   ag_existe "$AG"
   [[ ${#NOME} -ge 2 ]] || { echo "Diga o nome do canal."; exit 1; }
   validar_texto "$NOME"
-  read -r LIM USADOS DCAN < <(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(int(c.get("limite") or 5), len(c.get("canais") or {}), c.get("dominio_canais") or "-")' "$AGB/$AG/config.json")
+  LIM=$(ag_campo "$AG" limite); USADOS=$(ag_campo "$AG" usados); DCAN=$(ag_campo "$AG" dominio_canais)
   [[ $USADOS -lt $LIM ]] || { echo "A agência já usa os $LIM canais do plano."; exit 1; }
-  [[ "$DCAN" != "-" ]] || { echo "A agência não tem domínio para canais novos (agencia-dominio-canais)."; exit 1; }
+  [[ -n "$DCAN" ]] || { echo "A agência não tem domínio para canais novos (agencia-dominio-canais)."; exit 1; }
   BASEAP=$(python3 -c '
 import re, sys, unicodedata
 s = unicodedata.normalize("NFKD", sys.argv[1]).encode("ascii", "ignore").decode().lower()
 s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:20].strip("-")
 print(s if len(s) >= 2 else "canal")' "$NOME")
   AP=$BASEAP; N=2
-  while [[ -d $BASE/$AP || "$AP" =~ ^(codigo|venv|adm|adm-dados|agencias|site)$ ]]; do AP="$BASEAP-$N"; N=$((N + 1)); done
-  CONT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("contato",""))' "$AGB/$AG/config.json")
+  while [[ -d $BASE/$AP || "$AP" =~ ^(codigo|venv|adm|adm-dados|agencias|site|postgres|backups)$ ]]; do AP="$BASEAP-$N"; N=$((N + 1)); done
+  CONT=$(ag_campo "$AG" contato)
   bash "$0" criar "$AP" "$AP.$DCAN" "$NOME" "$CONT" >&2
   aplicar_plano_canal "$AG" "$AP"
   bash "$0" agencia-ligar "$AG" "$AP" aprovado >&2
@@ -991,23 +970,23 @@ print(s if len(s) >= 2 else "canal")' "$NOME")
   ;;
 agencia-limite)
   ag_existe "${2:-}"; [[ "${3:-}" =~ ^[0-9]{1,3}$ && $3 -ge 1 ]] || { echo "Uso: bash clientes.sh agencia-limite <agencia> <n>"; exit 1; }
-  ag_py "$2" 'c["limite"] = int(A[0])' "$3"; echo "Agência '$2' pode ter até $3 canais."
+  cb ag-limite "$2" "$3"; echo "Agência '$2' pode ter até $3 canais."
   ;;
 agencia-dominio-canais)
   ag_existe "${2:-}"
   [[ "${3:-}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh agencia-dominio-canais <agencia> <dominio>"; exit 1; }
-  ag_py "$2" 'c["dominio_canais"] = A[0]' "$3"; echo "Canais novos da agência '$2': <apelido>.$3"
+  cb ag-dominio-canais "$2" "$3"; echo "Canais novos da agência '$2': <apelido>.$3"
   ;;
 agencia-plano)
   AG=${2:-}; ag_existe "$AG"
   case "${3:-}" in
     teste) [[ "${4:-}" =~ ^[0-9]{1,3}$ ]] || { echo "Uso: bash clientes.sh agencia-plano <agencia> teste <dias>"; exit 1; }
-           ATE=$(TZ=America/Sao_Paulo date -d "+$(( $4 - 1 )) days" +%F); ag_py "$AG" 'c["teste_ate"] = A[0]; c.pop("cortesia", None)' "$ATE"; MSG="teste até $ATE" ;;
-    cortesia) ag_py "$AG" 'c["cortesia"] = True; c.pop("teste_ate", None)'; MSG="cortesia sem prazo" ;;
-    liberar) ag_py "$AG" 'c.pop("cortesia", None); c.pop("teste_ate", None)'; MSG="pagante" ;;
+           ATE=$(TZ=America/Sao_Paulo date -d "+$(( $4 - 1 )) days" +%F); cb ag-plano "$AG" teste "$ATE"; MSG="teste até $ATE" ;;
+    cortesia) cb ag-plano "$AG" cortesia; MSG="cortesia sem prazo" ;;
+    liberar) cb ag-plano "$AG" liberar; MSG="pagante" ;;
     *) echo "Uso: bash clientes.sh agencia-plano <agencia> teste <dias>|cortesia|liberar"; exit 1 ;;
   esac
-  for AP in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("canais",{})))' "$AGB/$AG/config.json"); do
+  for AP in $(cb ag-canais "$AG"); do
     [[ -f $BASE/$AP/.env ]] || continue
     aplicar_plano_canal "$AG" "$AP"
     if systemctl is-enabled --quiet "central-painel@$AP" 2>/dev/null; then systemctl restart "central-mcp@$AP" "central-painel@$AP"; fi
@@ -1016,54 +995,65 @@ agencia-plano)
   ;;
 agencia-convite)
   ag_existe "${2:-}"
-  ag_py "$2" '
-dono = next((m for m in d.get("membros", []) if m.get("papel") == "dono"), None)
-if not dono:
-    dono = {"id": secrets.token_hex(8), "nome": "", "email": "", "papel": "dono", "canais": "todos", "v": 0}
-    d.setdefault("membros", []).append(dono)
-dono["convite"] = secrets.token_urlsafe(24); dono["convite_ate"] = int(time.time()) + 7 * 86400
-print("https://" + c["dominio"] + "/convite/" + dono["convite"])
-'
+  cb ag-convite "$2"
   ;;
 agencia-json)
-  python3 - "$AGB" <<'PY'
-import glob, json, os, sys
-out = []
-def st(ap):  # situação do pedido no canal (o canal aprova no painel dele)
-    try: v = json.load(open(os.path.join(os.path.dirname(sys.argv[1]), ap, "dados", "agencia.json"), encoding="utf-8"))
-    except Exception: return "aprovado"
-    return v.get("status", "aprovado") + ("" if v.get("status") != "aprovado" else ":" + v.get("nivel", ""))
-for p in sorted(glob.glob(sys.argv[1] + "/*/config.json")):
-    try: c = json.load(open(p, encoding="utf-8"))
-    except Exception: continue
-    try: d = json.load(open(os.path.join(os.path.dirname(p), "dados.json"), encoding="utf-8"))
-    except Exception: d = {}
-    ms = d.get("membros", [])
-    out.append({"apelido": os.path.basename(os.path.dirname(p)), "nome": c.get("nome"), "dominio": c.get("dominio"), "limite": c.get("limite"),
-                "dominio_canais": c.get("dominio_canais"), "teste_ate": c.get("teste_ate"), "cortesia": bool(c.get("cortesia")),
-                "canais": [{"apelido": k, "nome": v.get("nome"), "dominio": v.get("dominio"), "situacao": st(k)} for k, v in (c.get("canais") or {}).items()],
-                "pessoas": len(ms), "dono_ativo": any(m.get("papel") == "dono" and m.get("hash") for m in ms),
-                "dono": next((m.get("email") for m in ms if m.get("papel") == "dono" and m.get("email")), ""), "criado_em": c.get("criado_em")})
-print(json.dumps({"agencias": out}, ensure_ascii=False))
-PY
+  cb ag-json
   ;;
 agencia-listar)
-  for c in $AGB/*/config.json; do
-    [[ -f $c ]] || continue
-    python3 - "$c" <<'PY'
-import json, sys
-c = json.load(open(sys.argv[1]))
-pl = "cortesia" if c.get("cortesia") else ("teste até " + c["teste_ate"] if c.get("teste_ate") else "pagante")
-print(f'{c.get("apelido")}  https://{c.get("dominio")}/  {len(c.get("canais") or {})}/{c.get("limite")} canais  {pl}')
-for k, v in (c.get("canais") or {}).items():
-    print(f'   - {k}  {v.get("nome")}  https://{v.get("dominio")}/')
-PY
-  done
+  cb ag-listar
+  ;;
+banco-instalar)
+  garantir_venv
+  banco_instalar
+  banco_migrar
+  for e in $BASE/*/.env; do [[ -f $e ]] && banco_canal "$(basename "$(dirname "$e")")"; done
+  echo "Banco no ar (container central-postgres, porta $(cat $PGD/porta) só dentro da VPS). Rode atualizar-painel para os painéis passarem a usar."
+  ;;
+banco-backup)
+  banco_instalado || { echo "O banco não está instalado."; exit 1; }
+  mkdir -p $BASE/backups; chmod 700 $BASE/backups
+  ARQ=$BASE/backups/postgres-$(date +%F-%H%M).sql.gz
+  docker exec central-postgres pg_dumpall -U postgres --clean --if-exists | gzip > "$ARQ.tmp"
+  mv "$ARQ.tmp" "$ARQ"; chmod 600 "$ARQ"
+  find $BASE/backups -name 'postgres-*.sql.gz' -mtime +14 -delete
+  echo "Backup salvo em $ARQ (ficam os dos últimos 14 dias)."
+  ;;
+banco-novo)
+  banco_instalado || { echo "O banco não está instalado (bash clientes.sh banco-instalar)."; exit 1; }
+  U=$(cb projeto-novo "${2:-}") || { echo "$U"; exit 1; }
+  echo "Banco '$2' criado. Guarde o endereço (a senha não aparece de novo):"
+  echo "  Programa rodando na VPS:        $U"
+  echo "  Container no Docker (rede central): ${U/127.0.0.1:$(cat $PGD/porta)/central-postgres:5432}"
+  echo "  (para o container usar a segunda forma: docker run --network central ...)"
+  ;;
+banco-senha)
+  banco_instalado || { echo "O banco não está instalado."; exit 1; }
+  U=$(cb banco-senha "${2:-}") || { echo "$U"; exit 1; }
+  echo "Senha nova do banco '$2':"
+  echo "  $U"
+  ;;
+banco-listar)
+  banco_instalado || { echo "O banco não está instalado."; exit 1; }
+  cb bancos
   ;;
 atualizar)
   [[ -d $BASE ]] || exit 0
+  # banco primeiro: se não subir, para aqui e o código antigo continua rodando como estava
+  garantir_venv
+  if ! banco_instalado; then
+    echo "Instalando o banco (Postgres no Docker)..."
+    banco_instalar || { echo "Não deu para instalar o banco; nada foi atualizado."; exit 1; }
+  else
+    S=$(cb preparar) || { echo "$S"; echo "Banco com problema; nada foi atualizado."; exit 1; }
+  fi
+  banco_migrar || { echo "Migração para o banco falhou; nada foi atualizado."; exit 1; }
+  for e in $BASE/*/.env; do [[ -f $e ]] && banco_canal "$(basename "$(dirname "$e")")"; done
+  if [[ -f $BASE/adm.env ]]; then banco_servico $BASE/adm.env ADMIN_BANCO_URL central_adm; fi
   if [[ -f /etc/systemd/system/central-adm.service ]]; then
     instalar_codigo_central
+    sed -i "s#^ExecStart=/usr/bin/python3 #ExecStart=$BASE/venv/bin/python #" /etc/systemd/system/central-adm.service  # psycopg mora no venv
+    systemctl daemon-reload
     systemctl restart central-adm
   fi
   if [[ -d $BASE/site ]]; then
@@ -1094,6 +1084,6 @@ atualizar)
   done
   ;;
 *)
-  sed -n 2,40p "$0"; exit 1
+  sed -n 2,48p "$0"; exit 1
   ;;
 esac

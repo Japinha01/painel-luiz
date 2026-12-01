@@ -3,7 +3,9 @@ e confere os caminhos felizes e as tentativas de invasão (CSRF, caminho de arqu
 reaproveitado, agência vendo canal alheio, só leitura tentando alterar, tamanho de envio inválido...).
 
 Rodar (na pasta mcp/):  python3 -m unittest discover -s testes -v
-Não precisa de Google, Meta, internet nem root. Usa as portas 19101, 19102 e 18891.
+Não precisa de Google, Meta nem internet. Sobe um Postgres temporário (testes/pg_local.py): precisa dos
+programas do Postgres e do psycopg; sem eles os testes são pulados. Usa as portas 19101, 19102 e 18891.
+Os dados começam como os arquivos JSON antigos e passam pela migração (central_banco.py migrar).
 """
 import json
 import os
@@ -18,6 +20,10 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import pg_local  # noqa: E402
 
 MCP = Path(__file__).resolve().parent.parent
 P1, P2, PA = 19101, 19102, 18891
@@ -80,7 +86,14 @@ def esperar_porta(p, limite=15):
 class Integracao(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        motivo = pg_local.disponivel()
+        if motivo:
+            raise unittest.SkipTest(motivo)
+        import banco
+        import psycopg
+        cls.pg = pg_local.PgLocal()
         cls.tmp = Path(tempfile.mkdtemp(prefix="central-integ-"))
+        # dados no formato antigo (JSON), que a migração passa para o banco
         ag = cls.tmp / "agencias" / "demo"
         ag.mkdir(parents=True)
         (ag / "config.json").write_text(json.dumps({
@@ -93,19 +106,32 @@ class Integracao(unittest.TestCase):
         outra.mkdir()
         (outra / "config.json").write_text(json.dumps({"apelido": "outra", "dominio": "outra.test", "nome": "Outra", "limite": 5, "canais": {}}))
         (outra / "dados.json").write_text(json.dumps({"membros": [], "marca": {}}))
-        base = {"PATH": os.environ.get("PATH", ""), "HOME": str(cls.tmp), "PYTHONDONTWRITEBYTECODE": "1"}
-        cls.procs = []
-        for i, (porta, chave) in enumerate(((P1, K1), (P2, K2)), 1):
-            d = cls.tmp / f"canal{i}"
-            d.mkdir()
+        for i, ap in enumerate(("padaria", "clinica"), 1):
+            d = cls.tmp / ap / "dados"
+            d.mkdir(parents=True)
             vinc = {"agencia_apelido": "demo", "agencia": "Agência Teste", "status": "pendente" if i == 1 else "aprovado",
                     "nivel": "leitura" if i == 1 else "conversas"}
             (d / "agencia.json").write_text(json.dumps(vinc))
-            env = dict(base, PAINEL_SENHA="senha-comum-123", PAINEL_CHAVE="x" * 64, PAINEL_PORTA=str(porta), PAINEL_DADOS=str(d),
-                       PAINEL_NOME=f"Canal {i}", PAINEL_AGENCIA_CHAVE=chave, MCP_HOST_PUBLICO=f"c{i}.test")
+        (cls.tmp / "padaria" / "dados" / "tickets.json").write_text(json.dumps([
+            {"id": "c" * 16, "assunto": "Chamado antigo", "autor": "Zé", "status": "aberto", "criado_em": "2026-11-30T10:00:00+00:00",
+             "atualizado_em": "2026-11-30T10:00:00+00:00", "msgs": [{"de": "cliente", "autor": "Zé", "texto": "Socorro", "em": "2026-11-30T10:00:00+00:00"}]}]))
+        cls.env_cli = {"PATH": os.environ.get("PATH", ""), "CENTRAL_BANCO_SU": cls.pg.url_super, "CENTRAL_BANCO_ENV": "/nao-existe"}
+        banco.preparar(cls.pg.url_super)
+        cls.cli("migrar", str(cls.tmp))
+        cls.urls = {}
+        with psycopg.connect(cls.pg.url_super, autocommit=True) as c:
+            cur = c.cursor()
+            for nome, grupo in (("canal_padaria", "canais"), ("canal_clinica", "canais"), ("central_agencia", None), ("central_adm", None)):
+                banco.criar_ou_trocar_senha(cur, nome, "s-" + nome, grupo)
+                cls.urls[nome] = banco.url_com(cls.pg.url_super, nome, "s-" + nome)
+        base = {"PATH": os.environ.get("PATH", ""), "HOME": str(cls.tmp), "PYTHONDONTWRITEBYTECODE": "1"}
+        cls.procs = []
+        for i, (porta, chave, ap) in enumerate(((P1, K1, "padaria"), (P2, K2, "clinica")), 1):
+            env = dict(base, PAINEL_SENHA="senha-comum-123", PAINEL_CHAVE="x" * 64, PAINEL_PORTA=str(porta), PAINEL_DADOS=str(cls.tmp / ap / "dados"),
+                       PAINEL_NOME=f"Canal {i}", PAINEL_AGENCIA_CHAVE=chave, MCP_HOST_PUBLICO=f"c{i}.test", PAINEL_BANCO_URL=cls.urls["canal_" + ap])
             cls.procs.append(subprocess.Popen([sys.executable, "painel_servidor.py"], cwd=MCP, env=env,
                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        env = dict(base, AGENCIA_CHAVE="y" * 64, AGENCIA_PORTA=str(PA), AGENCIA_BASE=str(cls.tmp / "agencias"),
+        env = dict(base, AGENCIA_CHAVE="y" * 64, AGENCIA_PORTA=str(PA), AGENCIA_BANCO_URL=cls.urls["central_agencia"],
                    AGENCIA_ESQUEMA_CANAL="http", AGENCIA_COMANDO="false")
         cls.procs.append(subprocess.Popen([sys.executable, "agencia_servidor.py"], cwd=MCP, env=env,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -117,6 +143,13 @@ class Integracao(unittest.TestCase):
         assert s == 200, j
 
     @classmethod
+    def cli(cls, *args):
+        r = subprocess.run([sys.executable, "central_banco.py", *args], cwd=MCP, env=cls.env_cli, capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise AssertionError(f"central_banco {args[0]}: {r.stdout} {r.stderr}")
+        return r.stdout
+
+    @classmethod
     def tearDownClass(cls):
         for p in cls.procs:
             p.terminate()
@@ -126,6 +159,7 @@ class Integracao(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 p.kill()
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        cls.pg.parar()
 
     # ---------- ajudas
     def passe(self, cliente, ap, ir=""):
@@ -312,7 +346,7 @@ class Integracao(unittest.TestCase):
         self.assertEqual(ag.req("GET", "/api/eu")[0], 401)  # sai na hora
         self.assertEqual(self.entrar_no_canal(self.dono, "padaria", P1)[1], "/?agencia=sem_acesso")
         # volta ao pendente para os outros testes não dependerem da ordem
-        (self.tmp / "canal1" / "agencia.json").write_text(json.dumps({"agencia_apelido": "demo", "agencia": "Agência Teste", "status": "pendente", "nivel": "leitura"}))
+        self.sql_super("UPDATE agencia_canais SET status = 'pendente', nivel = 'leitura' WHERE canal = 'padaria'")
 
     def test_recado_so_quem_escreveu_apaga(self):
         a = self.dono_do_canal(P2)
@@ -330,6 +364,106 @@ class Integracao(unittest.TestCase):
                   "/api/dados/curva_retencao?video_id=../../etc/passwd", "/api/dados/__import__"):
             self.assertIn(dono.req("GET", q)[0], (400, 404), q)
         self.assertEqual(dono.req("POST", "/api/recados", {"imagem": "data:image/svg+xml;base64,PHN2Zz4="})[0], 400)
+
+
+    # ---------- banco (Postgres)
+    def sql_super(self, q, args=()):
+        import psycopg
+        with psycopg.connect(self.pg.url_super, autocommit=True) as c:
+            cur = c.cursor()
+            cur.execute(q, args)
+            return cur.fetchall() if cur.description else None
+
+    def como(self, papel):
+        import banco
+        b = banco.Banco(self.urls[papel])
+        self.addCleanup(b.fechar)
+        return b
+
+    def test_migracao_trouxe_tudo_e_guardou_os_arquivos(self):
+        self.assertEqual(self.sql_super("SELECT apelido FROM agencias ORDER BY 1"), [("demo",), ("outra",)])
+        self.assertEqual(self.sql_super("SELECT canal, status, nivel FROM agencia_canais ORDER BY 1"),
+                         [("clinica", "aprovado", "conversas"), ("padaria", "pendente", "leitura")])
+        self.assertTrue((self.tmp / "agencias" / "demo" / "config.json.migrado").exists())
+        self.assertFalse((self.tmp / "padaria" / "dados" / "tickets.json").exists())
+        dono = self.dono_do_canal(P1)
+        itens = dono.req("GET", "/api/suporte")[2]["itens"]
+        self.assertIn("Chamado antigo", [t["assunto"] for t in itens])
+        self.assertIn("Nada para migrar", self.cli("migrar", str(self.tmp)))  # rodar de novo não quebra nem duplica
+        self.assertEqual(self.sql_super("SELECT count(*) FROM tickets WHERE id = %s", ("c" * 16,)), [(1,)])
+
+    def test_chamado_ida_e_volta_com_o_suporte(self):
+        dono = self.dono_do_canal(P2)
+        s, _, j = dono.req("POST", "/api/suporte", {"assunto": "Ajuda'); DROP TABLE tickets;--", "texto": "Oi"})
+        self.assertEqual(s, 200, j)
+        tid = j["item"]["id"]
+        todos = json.loads(self.cli("tickets-json"))
+        meu = next(t for t in todos if t["id"] == tid)
+        self.assertEqual((meu["cliente"], meu["assunto"]), ("clinica", "Ajuda'); DROP TABLE tickets;--"))  # guardado como texto
+        import base64
+        self.cli("ticket", "clinica", tid, "responder", base64.b64encode("Resolvido".encode()).decode())
+        item = next(t for t in dono.req("GET", "/api/suporte")[2]["itens"] if t["id"] == tid)
+        self.assertEqual((item["status"], item["msgs"][-1]["de"]), ("respondido", "suporte"))
+        # o outro canal não vê nem mexe nesse chamado
+        outro = self.dono_do_canal(P1)
+        self.assertNotIn(tid, [t["id"] for t in outro.req("GET", "/api/suporte")[2]["itens"]])
+        self.assertEqual(outro.req("POST", f"/api/suporte/{tid}/fechar", {})[0], 404)
+
+    def test_canal_no_banco_so_ve_o_que_e_dele(self):
+        import psycopg
+        padaria = self.como("canal_padaria")
+        self.assertEqual([r["status"] for r in padaria.todos("SELECT * FROM vinculo_do_canal()")], ["pendente"])
+        for q in ("SELECT * FROM agencias", "SELECT chave FROM agencia_canais", "SELECT * FROM membros", "SELECT * FROM registro_adm",
+                  "DELETE FROM tickets", "UPDATE agencia_canais SET status = 'aprovado'", "DROP TABLE tickets",
+                  "INSERT INTO tickets (canal, id, assunto) VALUES ('clinica', 'dddddddddddddddd', 'x')",
+                  "INSERT INTO ticket_msgs (ticket, de, texto) VALUES ('cccccccccccccccc', 'suporte', 'falso')",
+                  "CREATE TABLE x (a int)"):
+            with self.assertRaises(psycopg.Error, msg=q):
+                padaria.todos(q)
+        self.assertEqual(padaria.todos("SELECT DISTINCT canal FROM tickets"), [{"canal": "padaria"}])
+        # decidir só mexe no próprio vínculo: a clínica tentando aprovar não muda a padaria
+        self.como("canal_clinica").um("SELECT decidir_vinculo('aprovado', 'completo', 'x', ARRAY['pendente','aprovado'])")
+        self.assertEqual(self.sql_super("SELECT status FROM agencia_canais WHERE canal = 'padaria'"), [("pendente",)])
+        self.sql_super("UPDATE agencia_canais SET status = 'aprovado', nivel = 'conversas' WHERE canal = 'clinica'")
+
+    def test_site_da_agencia_no_banco_tem_permissao_minima(self):
+        import psycopg
+        ag = self.como("central_agencia")
+        for q in ("SELECT * FROM tickets", "UPDATE agencias SET limite = 999", "UPDATE agencia_canais SET status = 'aprovado'",
+                  "DELETE FROM agencias", "INSERT INTO agencia_canais (agencia, canal, chave) VALUES ('demo', 'roubado', 'k')",
+                  "SELECT * FROM registro_adm", "DROP TABLE membros"):
+            with self.assertRaises(psycopg.Error, msg=q):
+                ag.todos(q)
+        adm = self.como("central_adm")
+        for q in ("SELECT * FROM agencias", "SELECT * FROM membros", "SELECT * FROM tickets", "DELETE FROM registro_adm"):
+            with self.assertRaises(psycopg.Error, msg=q):
+                adm.todos(q)
+
+    def test_sql_injection_no_site_da_agencia(self):
+        c = Cliente(PA, "ag.test")
+        for email in ("' OR '1'='1", "marina@ex.com' --", "x' UNION SELECT hash FROM membros --"):
+            self.assertEqual(c.req("POST", "/api/login", {"email": email, "senha": "' OR '1'='1"})[0], 401, email)
+        self.assertEqual(Cliente(PA, "ag.test' OR '1'='1").req("GET", "/api/publico")[0], 404)
+        self.assertIn(c.req("GET", "/api/convite/x'%20OR%201=1--aaaaaaaaaaaaaaaaaaaa")[0], (404,))
+        nome = "Robert'); DROP TABLE membros;--"
+        s, _, j = self.dono.req("POST", "/api/membros", {"nome": nome, "email": "", "papel": "leitura", "canais": ["clinica"]})
+        self.assertEqual(s, 200, j)
+        self.assertEqual(j["membro"]["nome"], nome[:40])
+        self.assertEqual(self.dono.req("DELETE", f"/api/membros/{j['membro']['id']}")[0], 200)
+        self.assertEqual(self.sql_super("SELECT count(*) > 0 FROM membros"), [(True,)])  # tabela continua lá
+        self.assertEqual(self.dono.req("DELETE", "/api/membros/'%20OR%201=1%20--")[0], 404)
+
+    def test_tirar_canal_da_agencia_tira_das_pessoas_da_equipe(self):
+        ed = self.novo_membro("editor", ["clinica"])
+        self.assertEqual([c["apelido"] for c in ed.req("GET", "/api/eu")[2]["canais"]], ["clinica"])
+        self.cli("ag-desligar", "demo", "clinica")
+        self.assertEqual(ed.req("GET", "/api/eu")[2]["canais"], [])
+        self.cli("ag-ligar", "demo", "clinica", str(P2), K2, "clinica.test", "Clínica", "aprovado")
+        self.sql_super("UPDATE agencia_canais SET nivel = 'conversas' WHERE canal = 'clinica'")
+
+    def test_canal_nao_entra_em_duas_agencias(self):
+        with self.assertRaises(AssertionError):
+            self.cli("ag-ligar", "outra", "clinica", str(P2), K2, "clinica.test", "Clínica", "pendente")
 
 
 if __name__ == "__main__":
