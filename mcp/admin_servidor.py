@@ -126,7 +126,12 @@ class Adm(BaseHTTPRequestHandler):
         return False
 
     def corpo(self):
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0:
+            raise Erro(400, "Tamanho do envio inválido.")
         if n > 20000:
             raise Erro(413, "Grande demais.")
         try:

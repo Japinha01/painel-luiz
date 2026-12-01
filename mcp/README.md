@@ -165,13 +165,15 @@ qualquer canal já logado. Cada canal continua sendo um cliente da seção F, co
    `sudo bash clientes.sh agencia-criar agencia-silva agencia-silva.japax01.com.br "Agência Silva" 5`
 2. Mande o **link do dono** para a agência (ele cria e-mail e senha). Esqueceu a senha: "Link do dono" no ADM
    ou `agencia-convite`.
-3. Canais: a própria agência cria em **Adicionar canal** (vira `<apelido>.japax01.com.br`) e conecta o YouTube
-   e/ou o Instagram. Para pôr um cliente que já existe: "Pôr na agência" no ADM ou `agencia-ligar <agencia> <cliente>`.
-   **Aprovação do canal:** canal que já existe só entra na agência depois que quem cuida dele aprova, no aviso que
+3. Canais: a agência **não cria canais**. Ela pede um canal que já usa a Central em **Adicionar canal** (pelo
+   endereço do painel dele); você também pode pedir pelo ADM ("Pedir para a agência") ou com
+   `agencia-ligar <agencia> <cliente>`. Canal novo para uma agência: crie o cliente no ADM/terminal e peça para ela
+   (ou `agencia-novo-canal`, só na VPS, que já entra aprovado).
+   **Aprovação do canal:** o canal só entra na agência depois que quem cuida dele aprova, no aviso que
    aparece no painel do canal, escolhendo o nível: **só ver os números**, **números e conversas** (responde e modera
    comentários, recados) ou **acesso completo**. Depois dá para mudar ou tirar em "Acesso da agência" (menu do nome).
-   A agência também pode pedir pelo site (Adicionar canal > Pedir um canal que já usa a Central). Canal criado pela
-   própria agência já nasce aprovado com acesso completo.
+   **Tirar canal da agência:** o dono da agência usa "Tirar da agência" no card do canal (ou "Tirar canal…" no ADM).
+   Nada do canal é apagado; só some da agência.
 4. Equipe: o dono convida por link. **Editor** usa o painel completo nos canais marcados; **Só leitura** (cliente
    final) só vê os números e pode conectar um canal que ainda não esteja conectado.
 5. Marca: logo e cor da agência aparecem no site da agência, nos painéis abertos por ela e no relatório mensal

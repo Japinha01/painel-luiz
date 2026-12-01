@@ -10,8 +10,8 @@ Arquivos de cada agência (em AGENCIA_BASE/<apelido>/):
     dados.json    escrito por este serviço: equipe (com senha em hash) e marca
     logo          imagem da marca (opcional)
 
-Roda como o usuário sem privilégios `centralag`. Criar canal passa pelo clientes.sh com `sudo -n`
-(o sudoers só libera o comando agencia-novo-canal). Instale com: bash clientes.sh agencia-instalar
+Roda como o usuário sem privilégios `centralag`. Pedir e tirar canal passam pelo clientes.sh com `sudo -n`
+(o sudoers só libera agencia-pedir e agencia-desligar). A agência NÃO cria canais: isso é só pelo ADM. Instale com: bash clientes.sh agencia-instalar
 
 Variáveis (ficam em /opt/central/agencia.env):
     AGENCIA_CHAVE     texto aleatório que assina o login
@@ -312,7 +312,12 @@ class Agencia(BaseHTTPRequestHandler):
         self.end_headers()
 
     def corpo(self, limite=20000):
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0:
+            raise Erro(400, "Tamanho do envio inválido.")
         if n > limite:
             raise Erro(413, "Grande demais.")
         bruto = self.rfile.read(n) if n else b""
@@ -385,7 +390,7 @@ class Agencia(BaseHTTPRequestHandler):
             if p == ["canais"] and metodo == "GET":
                 return self.canais(cfg, m, q.get("fresco") == "1")
             if p == ["canais"] and metodo == "POST":
-                return self.novo_canal(ag, cfg, m)
+                raise Erro(403, "A agência não cria canais. Peça um canal que já usa a Central ou fale com o suporte.")
             if p == ["canais", "pedir"] and metodo == "POST":
                 return self.pedir_canal(ag, cfg, m)
             if len(p) == 2 and p[0] == "canais" and metodo == "DELETE":
@@ -477,8 +482,7 @@ class Agencia(BaseHTTPRequestHandler):
         d = dados(ag)
         return {"id": m["id"], "nome": m.get("nome", ""), "email": m.get("email", ""), "papel": m["papel"],
                 "agencia": {"nome": cfg.get("nome", ""), "limite": int(cfg.get("limite") or 5), "usados": len(cfg.get("canais") or {}),
-                            "teste": teste_agencia(cfg), "cortesia": bool(cfg.get("cortesia")), "contato": cfg.get("contato", ""),
-                            "pode_criar": bool(cfg.get("dominio_canais"))},
+                            "teste": teste_agencia(cfg), "cortesia": bool(cfg.get("cortesia")), "contato": cfg.get("contato", "")},
                 "marca": {"cor": d["marca"].get("cor", ""), "logo": bool(d["marca"].get("logo"))},
                 "canais": [{"apelido": c, "nome": cfg["canais"][c].get("nome") or c, "dominio": cfg["canais"][c].get("dominio")}
                            for c in canais_do_membro(cfg, m)]}
@@ -519,23 +523,6 @@ class Agencia(BaseHTTPRequestHandler):
         r.update(apelido=ap, nome=cfg["canais"][ap].get("nome") or r.get("painel") or ap)
         self.responder(200, r)
 
-    def novo_canal(self, ag, cfg, m):
-        if m["papel"] != "dono":
-            raise Erro(403, "Só o dono da agência adiciona canais.")
-        if not cfg.get("dominio_canais"):
-            raise Erro(409, "Adicionar canal pelo site ainda não está ligado para esta agência. Fale com o suporte.")
-        if len(cfg.get("canais") or {}) >= int(cfg.get("limite") or 5):
-            raise Erro(409, f"Você já usa os {cfg.get('limite') or 5} canais do plano. Fale com o suporte para aumentar.")
-        nome = txt(self.corpo().get("nome"), 60)
-        if len(nome) < 2 or re.search(r"[\"'\\$`\n\r]", nome):
-            raise Erro(400, "Nome do canal: de 2 a 60 letras, sem aspas, $, crase ou barra invertida.")
-        saida = script("agencia-novo-canal", ag, nome)
-        ap = saida.strip().splitlines()[-1].strip() if saida.strip() else ""
-        _mapa["em"] = 0
-        if not RE_AP.match(ap):
-            raise Erro(500, "O canal foi criado, mas não deu para ler o endereço. Atualize a página.")
-        self.responder(200, {"ok": True, "apelido": ap})
-
     def pedir_canal(self, ag, cfg, m):
         """Pede um canal que já usa a Central: ele só aparece com números depois que o canal aprovar."""
         if m["papel"] != "dono":
@@ -556,6 +543,8 @@ class Agencia(BaseHTTPRequestHandler):
         if not RE_AP.match(ap) or ap not in (cfg.get("canais") or {}):
             raise Erro(404, "Canal não encontrado.")
         script("agencia-desligar", ag, ap, timeout=120)
+        with _cache_lock:
+            _cache.clear()
         self.responder(200, {"ok": True})
 
     # ---- equipe

@@ -31,7 +31,7 @@
 #                                                                     (o canal aprova no painel dele; "aprovado" pula isso)
 #   bash clientes.sh agencia-pedir <agencia> <endereco-do-canal>      o mesmo, achando o cliente pelo endereço (o site da agência usa)
 #   bash clientes.sh agencia-desligar <agencia> <cliente>             tira o cliente da agência (o painel dele continua)
-#   bash clientes.sh agencia-novo-canal <agencia> "<Nome do canal>"   cria um cliente novo já na agência (o site da agência usa)
+#   bash clientes.sh agencia-novo-canal <agencia> "<Nome do canal>"   cria um cliente novo já na agência (só root; o site da agência não cria)
 #   bash clientes.sh agencia-limite <agencia> <n>                     quantos canais a agência pode ter
 #   bash clientes.sh agencia-plano <agencia> teste <dias>|cortesia|liberar   vale para a agência e todos os canais dela
 #   bash clientes.sh agencia-dominio-canais <agencia> <dominio>       ex.: japax01.com.br (canal novo = <apelido>.japax01.com.br)
@@ -278,8 +278,8 @@ agencia_instalar() {  # serviço único que atende todas as agências (porta 889
   instalar_codigo_central
   id centralag &>/dev/null || useradd --system --home $AGB --shell /usr/sbin/nologin centralag
   mkdir -p $AGB; chown root:centralag $AGB; chmod 750 $AGB
-  { echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-novo-canal *"
-    echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-pedir *"
+  # a agência só pede canais que já existem e tira canais da lista; criar canal é só pelo ADM/terminal
+  { echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-pedir *"
     echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-desligar *"; } > /etc/sudoers.d/central-agencia.tmp
   chmod 440 /etc/sudoers.d/central-agencia.tmp
   visudo -cf /etc/sudoers.d/central-agencia.tmp >/dev/null && mv /etc/sudoers.d/central-agencia.tmp /etc/sudoers.d/central-agencia

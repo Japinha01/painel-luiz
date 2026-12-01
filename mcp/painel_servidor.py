@@ -828,7 +828,12 @@ class Painel(BaseHTTPRequestHandler):
             and hmac.compare_digest((self.headers.get("X-Agencia") or "").encode(), AGENCIA_CHAVE.encode())
 
     def corpo_json(self):
-        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0:
+            raise ErroHTTP(400, "Tamanho do envio inválido.")
         if n > MAX_JSON:
             raise ErroHTTP(413, "Envio grande demais.")
         try:
@@ -886,7 +891,10 @@ class Painel(BaseHTTPRequestHandler):
                     conectar = metodo == "GET" and partes[1:] == ["conectar"] and (
                         (alvo == "google" and not info_google()["conectado"]) or (alvo == "instagram" and not ig.info()["conectado"]))
                     volta = metodo == "GET" and partes[1:] == ["volta"] and alvo in ("google", "instagram")
-                    livres = ("sair", "opiniao", "suporte") + (("recados", "comentarios") if nivel == "conversas" else ())
+                    livres = ("sair", "opiniao") + (("recados", "comentarios") if nivel == "conversas" else ())
+                    # registro (com IPs), chamados de suporte e, no nível só números, os recados internos ficam só com o canal
+                    if alvo in ("registro", "suporte") or (nivel == "leitura" and alvo == "recados"):
+                        raise ErroHTTP(403, "Esta parte do painel é só de quem cuida do canal.")
                     ig_coment = nivel == "conversas" and alvo == "instagram" and partes[1:2] == ["comentarios"]
                     if (metodo != "GET" and alvo not in livres and not ig_coment) or alvo == "vinculo" or \
                             (alvo in ("google", "instagram") and partes[1:2] in (["conectar"], ["volta"]) and not (conectar or volta)):
@@ -1032,8 +1040,8 @@ class Painel(BaseHTTPRequestHandler):
             v = vinculo_agencia()
             if not v or v.get("status") != "aprovado":
                 return self.redirecionar("/?agencia=" + ("pendente" if v and v.get("status") == "pendente" else "sem_acesso"))
-            nome = _formatar_nome(txt(d.get("n"), 30)) or "Agência"
-            nome = nome_canonico(nome)
+            # "(agência)" no nome: quem entra pela agência nunca vira a mesma pessoa de um login do próprio canal
+            nome = nome_canonico((_formatar_nome(txt(d.get("n"), 20)) or "Equipe") + " (agência)")
             extra = {"ag": _ag_limpo(d.get("ag")), "ro": bool(d.get("ro"))}
             ck = f"{COOKIE}={assinar(nome, extra, dias=7)}; Path=/; Max-Age={7 * 86400}; HttpOnly; Secure; SameSite=Lax"
             registrar(nome, "entrou pela agência", extra["ag"]["n"], self.ip())

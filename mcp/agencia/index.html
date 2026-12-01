@@ -302,7 +302,7 @@ function renderInicio(m){
   else if (ag.teste && ag.teste.dias <= 7) m.append(el("div","aviso","Teste grátis da agência: faltam " + ag.teste.dias + " dia(s)."));
   if (!EU.canais.length){
     const c = el("div","card vazio");
-    c.append(el("h2","","Nenhum canal ainda"), el("p","", ehDono() ? "Adicione o primeiro canal e conecte o YouTube ou o Instagram dele." : "O dono da agência ainda não liberou nenhum canal para você."));
+    c.append(el("h2","","Nenhum canal ainda"), el("p","", ehDono() ? "Peça o primeiro canal pelo endereço do painel dele. Ele aparece aqui quando o canal aprovar." : "O dono da agência ainda não liberou nenhum canal para você."));
     if (ehDono()){ const a = el("a","btn pri","+ Adicionar canal"); a.href = "#adicionar"; c.append(a); }
     m.append(c); return;
   }
@@ -324,6 +324,14 @@ function renderInicio(m){
 }
 const NIVEL = {leitura:"só vê os números", conversas:"números e conversas", completo:"acesso completo"};
 const aprovado = (c) => !c.vinculo || c.vinculo.status === "aprovado" || c.vinculo.status == null;
+function botaoTirar(c, rotulo){
+  const b = el("button","btn sm warn", rotulo); b.type = "button";
+  b.title = "Tira o canal da lista da agência. Nada do canal é apagado: os dados e as contas continuam com o canal.";
+  b.onclick = async () => { if (b.dataset.arm !== "1"){ b.dataset.arm = "1"; b.textContent = "Confirmar: tirar " + c.nome + "?"; setTimeout(() => { b.dataset.arm = ""; b.textContent = rotulo; }, 5000); return; }
+    b.disabled = true;
+    try{ await api("/api/canais/" + c.apelido, {method:"DELETE"}); toast(c.nome + " saiu da agência."); EU = await api("/api/eu"); CANAIS = null; render(); carregarCanais(true); }catch(e){ b.disabled = false; toast(e.message); } };
+  return b;
+}
 function cardPedido(c){
   const d = el("article","cc"), st = c.vinculo.status;
   const h = el("header"); const t = el("div"); t.style.minWidth = "0"; t.append(el("b","",c.nome), el("span","plats", c.dominio || ""));
@@ -332,10 +340,7 @@ function cardPedido(c){
                recusado:["O canal recusou o pedido da agência.", "bad"], removido:["O canal tirou o acesso da agência.", "bad"]}[st] || ["Sem acesso a este canal.", "bad"];
   d.append(el("span","aviso " + txt[1], txt[0]));
   if (ehDono()){
-    const ac = el("div","acoes"); const b = el("button","btn sm warn", st === "pendente" ? "Cancelar pedido" : "Tirar da lista"); b.type = "button";
-    b.onclick = async () => { if (b.dataset.arm !== "1"){ b.dataset.arm = "1"; b.textContent = "Confirmar?"; return; }
-      try{ await api("/api/canais/" + c.apelido, {method:"DELETE"}); EU = await api("/api/eu"); CANAIS = null; render(); carregarCanais(true); }catch(e){ toast(e.message); } };
-    ac.append(b); d.append(ac);
+    const ac = el("div","acoes"); ac.append(botaoTirar(c, st === "pendente" ? "Cancelar pedido" : "Tirar da lista")); d.append(ac);
   }
   return d;
 }
@@ -369,6 +374,7 @@ function cardCanal(c){
   if (podeEditar() && nivelOk && c.google && !c.google.conectado && !c.fora){ const y = el("a","btn sm yt","Conectar YouTube"); y.href = "/entrar/" + c.apelido + "?ir=yt"; ac.append(y); }
   if (podeEditar() && nivelOk && c.instagram && !c.instagram.conectado && !c.fora){ const y = el("a","btn sm ig","Conectar Instagram"); y.href = "/entrar/" + c.apelido + "?ir=ig"; ac.append(y); }
   const rl = el("a","btn sm","Relatório"); rl.href = "/relatorio/" + c.apelido; ac.append(rl);
+  if (ehDono()) ac.append(botaoTirar(c, "Tirar da agência"));
   d.append(ac);
   return d;
 }
@@ -395,26 +401,8 @@ function renderAdicionar(m){
   const c = el("div","card"); c.style.maxWidth = "640px";
   if (ag.usados >= ag.limite){ c.append(el("h2","","Plano cheio"), el("p","muted","Você já usa todos os " + ag.limite + " canais do plano. Para aumentar, fale com o suporte" + (ag.contato ? ": " + ag.contato : ".") )); m.append(c); return; }
   m.append(cardPedirExistente());
-  if (!ag.pode_criar){ c.append(el("p","","Criar canal novo pelo site ainda não está ligado para esta agência. Fale com o suporte" + (ag.contato ? ": " + ag.contato : ".") )); m.append(c); return; }
-  c.innerHTML = '<h2>Criar canal novo</h2><p class="muted">Dê um nome (o do cliente ou da marca). O endereço do painel é criado sozinho. Depois é só conectar o YouTube e/ou o Instagram com a conta dona do canal. Leva cerca de 1 minuto.</p>';
-  const f = el("form"); f.style.display = "flex"; f.style.flexDirection = "column"; f.style.gap = "12px";
-  const l = el("label","f"); l.append(el("span","","Nome do canal")); const i = el("input"); i.maxLength = 60; i.required = true; i.placeholder = "Ex.: Pet Shop Amigo"; l.append(i);
-  const b = el("button","btn pri","Criar canal"); b.style.alignSelf = "flex-start"; const msg = el("p","msg");
-  f.append(l, b, msg);
-  f.onsubmit = async (e) => {
-    e.preventDefault(); b.disabled = true; msg.style.color = "var(--muted)"; msg.textContent = "Criando o painel do canal… não feche a página.";
-    try{
-      const j = await api("/api/canais", {method:"POST", json:{nome:i.value.trim()}});
-      EU = await api("/api/eu"); CANAIS = null; carregarCanais(true);
-      c.textContent = ""; c.append(el("h2","","Canal criado!"), el("p","muted","Agora conecte as contas. Use o login da conta dona do canal (ou peça ao seu cliente para fazer, mandando a ele um convite de só leitura)."));
-      const r = el("div","row");
-      const y = el("a","btn yt","Conectar YouTube"); y.href = "/entrar/" + j.apelido + "?ir=yt";
-      const g = el("a","btn ig","Conectar Instagram"); g.href = "/entrar/" + j.apelido + "?ir=ig";
-      const v = el("a","btn","Voltar ao início"); v.href = "#inicio";
-      r.append(y, g, v); c.append(r); renderLado();
-    }catch(err){ msg.style.color = ""; msg.textContent = err.message; b.disabled = false; }
-  };
-  c.append(f); m.append(c); setTimeout(() => i.focus(), 30);
+  c.append(el("h2","","O canal ainda não usa a Central?"), el("p","muted","A agência não cria canais. Quem cuida do canal precisa ter o painel dele primeiro: fale com o suporte" + (ag.contato ? " (" + ag.contato + ")" : "") + " e, quando o painel estiver pronto, peça o canal aqui pelo endereço."));
+  m.append(c);
 }
 
 // ---------- equipe ----------
@@ -624,7 +612,7 @@ function grafico(pts, titulo){
   let h = "";
   for (const f of [0, .5, 1]){ const y = mT + (H - mB - mT) * (1 - f); h += `<line x1="${mL}" x2="${W}" y1="${y}" y2="${y}" stroke="#e3e8e5"/><text x="${mL - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="#5b6b64">${curto(mx * f)}</text>`; }
   v.forEach((x, i) => { const bh = (H - mB - mT) * x / mx; h += `<rect x="${mL + i * bw + bw * .15}" y="${H - mB - bh}" width="${bw * .7}" height="${bh}" fill="var(--accent)" rx="1.5"/>`; });
-  [0, Math.floor(v.length / 2), v.length - 1].forEach(i => { const d = String(pts[i][0] || ""); h += `<text x="${mL + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#5b6b64">${d.slice(8,10)}/${d.slice(5,7)}</text>`; });
+  [0, Math.floor(v.length / 2), v.length - 1].forEach(i => { const d = String(pts[i][0] || "").replace(/[^0-9-]/g, ""); h += `<text x="${mL + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#5b6b64">${d.slice(8,10)}/${d.slice(5,7)}</text>`; });
   s.innerHTML = h; box.append(s); return box;
 }
 

@@ -1,0 +1,139 @@
+"""Testes unitários: assinaturas de login, passe da agência, limpeza de dados vindos de fora.
+
+Rodar (na pasta mcp/):  python3 -m unittest discover -s testes -v
+Não precisa de Google, Meta, internet nem root.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(AQUI))
+_tmp = tempfile.mkdtemp(prefix="painel-teste-")
+os.environ.update(PAINEL_SENHA="senha-comum-123", PAINEL_CHAVE="c" * 64, PAINEL_DADOS=_tmp,
+                  PAINEL_AGENCIA_CHAVE="chave-do-canal-" + "k" * 30, AGENCIA_CHAVE="a" * 64,
+                  AGENCIA_BASE=tempfile.mkdtemp(prefix="agencias-teste-"))
+
+import painel_servidor as ps  # noqa: E402
+import agencia_servidor as ags  # noqa: E402
+
+
+def _b64(obj):
+    return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode()
+
+
+class SessaoDoPainel(unittest.TestCase):
+    def test_cookie_valido_volta_o_nome(self):
+        self.assertEqual(ps.ler_sessao(ps.assinar("Maria")), "Maria")
+
+    def test_cookie_alterado_e_recusado(self):
+        corpo, sig = ps.assinar("Maria").rsplit(".", 1)
+        falso = _b64({"n": "Admin", "e": int(time.time()) + 999, "v": 0})
+        self.assertIsNone(ps.ler_sessao(f"{falso}.{sig}"))
+        self.assertIsNone(ps.ler_sessao(corpo + "." + "0" * 64))
+        self.assertIsNone(ps.ler_sessao("lixo"))
+        self.assertIsNone(ps.ler_sessao(""))
+
+    def test_cookie_vencido_e_recusado(self):
+        self.assertIsNone(ps.ler_sessao(ps.assinar("Maria", dias=-1)))
+
+    def test_cookie_assinado_com_outra_chave_e_recusado(self):
+        corpo = _b64({"n": "Maria", "e": int(time.time()) + 999, "v": 0})
+        sig = hmac.new(b"outra-chave" * 4, corpo.encode(), hashlib.sha256).hexdigest()
+        self.assertIsNone(ps.ler_sessao(f"{corpo}.{sig}"))
+
+    def test_senha_hash(self):
+        h = ps._hash_senha("abc12345")
+        self.assertTrue(ps._confere_hash("abc12345", h))
+        self.assertFalse(ps._confere_hash("abc12346", h))
+        self.assertFalse(ps._confere_hash("abc12345", "pbkdf2$xx$yy"))
+
+
+class PasseDaAgencia(unittest.TestCase):
+    def _passe(self, **mudar):
+        corpo = {"n": "Ana", "e": int(time.time()) + 60, "r": os.urandom(8).hex(), "ro": False, "ag": {"n": "Ag", "u": "https://ag.ex.com/", "c": []}}
+        corpo.update(mudar)
+        b = _b64(corpo)
+        return b + "." + hmac.new(ps.AGENCIA_CHAVE.encode(), b"sso:" + b.encode(), hashlib.sha256).hexdigest()
+
+    def test_passe_vale_uma_vez_so(self):
+        t = self._passe()
+        self.assertIsNotNone(ps.confere_passe(t))
+        self.assertIsNone(ps.confere_passe(t))
+
+    def test_passe_vencido_ou_longo_demais(self):
+        self.assertIsNone(ps.confere_passe(self._passe(e=int(time.time()) - 1)))
+        self.assertIsNone(ps.confere_passe(self._passe(e=int(time.time()) + 3600)))
+
+    def test_passe_alterado(self):
+        corpo, sig = self._passe().rsplit(".", 1)
+        falso = _b64({"n": "Ana", "e": int(time.time()) + 60, "r": "x" * 16, "ro": False})
+        self.assertIsNone(ps.confere_passe(f"{falso}.{sig}"))
+        self.assertIsNone(ps.confere_passe("x" * 7000))
+
+    def test_passe_gerado_pela_agencia_e_aceito_pelo_painel(self):
+        cfg = {"nome": "Ag", "dominio": "ag.ex.com", "canais": {"c1": {"chave": ps.AGENCIA_CHAVE, "nome": "C1"}}}
+        (ags.BASE / "ag1").mkdir(parents=True, exist_ok=True)
+        m = {"id": "1" * 16, "nome": "Ana", "papel": "leitura"}
+        d = ps.confere_passe(ags.passe(cfg["canais"]["c1"], m, "ag1", cfg, "", "c1"))
+        self.assertIsNotNone(d)
+        self.assertTrue(d["ro"])  # papel "só leitura" vai no passe
+        self.assertEqual(d["ag"]["a"], "c1")
+
+    def test_limpeza_do_que_vem_no_passe(self):
+        a = ps._ag_limpo({"n": "<b>x</b>" * 30, "u": "javascript:alert(1)", "c": [["../etc", "x"], ["ok-1", "Nome"], "lixo"], "cor": "red;", "a": "../x"})
+        self.assertEqual(a["u"], "")
+        self.assertEqual(a["c"], [["ok-1", "Nome"]])
+        self.assertEqual(a["cor"], "")
+        self.assertEqual(a["a"], "")
+        self.assertLessEqual(len(a["n"]), 60)
+        self.assertEqual(ps._ag_limpo("lixo")["c"], [])
+
+
+class SessaoDaAgencia(unittest.TestCase):
+    def setUp(self):
+        for ag in ("ag1", "ag2"):
+            p = ags.BASE / ag
+            p.mkdir(parents=True, exist_ok=True)
+            (p / "dados.json").write_text(json.dumps({"membros": [{"id": "a" * 16, "papel": "dono", "hash": ags.hash_senha("x" * 8), "v": 1}]}))
+
+    def test_cookie_de_uma_agencia_nao_vale_em_outra(self):
+        m = ags.dados("ag1")["membros"][0]
+        ck = ags.assinar("ag1", m)
+        self.assertIsNotNone(ags.ler_sessao(ck, "ag1"))
+        self.assertIsNone(ags.ler_sessao(ck, "ag2"))
+
+    def test_trocar_senha_derruba_sessoes(self):
+        m = dict(ags.dados("ag1")["membros"][0])
+        ck = ags.assinar("ag1", m)
+        ags.alterar_dados("ag1", lambda d: d["membros"][0].update(v=2))
+        self.assertIsNone(ags.ler_sessao(ck, "ag1"))
+
+    def test_pessoa_removida_perde_acesso(self):
+        m = dict(ags.dados("ag1")["membros"][0])
+        ck = ags.assinar("ag1", m)
+        ags.alterar_dados("ag1", lambda d: d["membros"].clear())
+        self.assertIsNone(ags.ler_sessao(ck, "ag1"))
+
+    def test_canais_por_papel(self):
+        cfg = {"canais": {"a1": {}, "a2": {}}}
+        self.assertEqual(ags.canais_do_membro(cfg, {"papel": "dono"}), ["a1", "a2"])
+        self.assertEqual(ags.canais_do_membro(cfg, {"papel": "editor", "canais": ["a2", "naoexiste"]}), ["a2"])
+        self.assertEqual(ags.canais_do_membro(cfg, {"papel": "leitura", "canais": "todos"}), ["a1", "a2"])
+        self.assertEqual(ags.canais_do_membro(cfg, {"papel": "leitura"}), [])
+
+    def test_membro_publico_nao_mostra_senha_nem_convite(self):
+        pub = ags.membro_publico({"id": "a" * 16, "papel": "dono", "hash": "segredo", "convite": "tok"})
+        self.assertNotIn("hash", pub)
+        self.assertNotIn("convite", json.dumps(pub).replace("convite_pendente", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
