@@ -1,59 +1,316 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>JapaX - Central | Painel e assistente para canais do YouTube</title>
-<meta name="description" content="JapaX - Central: painel para acompanhar e gerenciar um canal do YouTube, com métricas, comentários, agendamento de vídeos e conexão com o Claude.">
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>JapaX - Central</title>
+<meta name="description" content="JapaX - Central: painel em português para acompanhar e gerenciar seu canal do YouTube e seu Instagram, com métricas claras, comentários, envio e agendamento de vídeos, mídia kit e conexão com o Claude. Teste grátis por 30 dias.">
+<meta property="og:title" content="JapaX - Central">
+<meta property="og:description" content="YouTube e Instagram num painel só, com números claros e ajuda do Claude. Teste grátis por 30 dias.">
+<meta property="og:image" content="apresentacao/painel.webp">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f4f5f3;--ink:#16201b;--muted:#5d6b63;--panel:#fff;--line:#e2e6e3;--accent:#0f7a55;--on:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#111613;--ink:#e8eee9;--muted:#9aa8a0;--panel:#1a211d;--line:#2a332e;--accent:#4cc495;--on:#06140f}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:880px;margin:0 auto;padding:40px 16px 64px}
-h1{font-size:2.2rem;line-height:1.15;margin:0 0 .3em} h2{font-size:1.2rem;margin:0 0 .3em}
-a{color:var(--accent)} .muted{color:var(--muted)}
-.eyebrow{font-size:.75rem;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:600}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:28px 0}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
-.card p{margin:0}
-.btn{display:inline-block;background:var(--accent);color:var(--on);border-radius:999px;padding:9px 18px;text-decoration:none;font-weight:600}
-footer{margin-top:40px;padding-top:16px;border-top:1px solid var(--line);font-size:.9rem}
-</style></head><body><main>
-<span class="eyebrow">Para criadores de conteúdo</span>
-<h1>JapaX - Central</h1>
-<p style="font-size:1.15rem;max-width:640px">JapaX - Central é um painel privado para acompanhar e gerenciar um canal do YouTube num só lugar, com números claros e ajuda do Claude para decidir o que postar.</p>
+/* VOICE occasion (página de venda), sóbria e confiante
+   IDEA o próprio painel: as telas reais são a prova, emolduradas como produto
+   PICTURE notebook com a visão geral + celular sobreposto, na faixa verde do topo
+   COLOUR verde do painel (#0f7a55) dominante em faixa escura, branco, amarelo só nos botões de teste
+   TYPE Hanken Grotesk 800 títulos + Hanken Grotesk texto
+   LAYOUT laptop: título à esquerda, telas grandes à direita sangrando; celular: título, telas, botões */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0e1512);--ink:light-dark(#11201a,#e7efea);--muted:light-dark(#4f6159,#9fb1a8);
+--tint:light-dark(#eef5f1,#141e19);--line:light-dark(#dbe5df,#26332d);--card:light-dark(#ffffff,#18231e);
+--green:light-dark(#0f7a55,#46c393);--deep:light-dark(#0b3a2a,#08261b);--on-deep:#eaf6f0;--on-deep-2:#a9d3c0;
+--cta:#ffd23f;--cta-ink:#1d1a05}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Hanken Grotesk",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+img{max-width:100%;height:auto;display:block}
+a{color:var(--green)}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding-block:clamp(48px,7vw,104px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.tint{background:var(--tint)}
+h1,h2,h3{line-height:1.08;letter-spacing:-.02em;margin:0}
+h1{font-size:clamp(2.3rem,5vw,3.6rem);font-weight:800}
+h2{font-size:clamp(1.8rem,3.4vw,2.6rem);font-weight:800;max-width:20ch}
+h3{font-size:1.2rem;font-weight:700;letter-spacing:-.01em}
+p{margin:.6em 0 0}
+.lead{font-size:1.15rem;color:var(--muted);max-width:56ch}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 22px;border-radius:999px;font-weight:700;text-decoration:none;white-space:nowrap;transition:transform .15s,box-shadow .15s}
+.btn:hover{transform:translateY(-1px)}
+.btn:focus-visible{outline:3px solid var(--green);outline-offset:3px}
+.btn-cta{background:var(--cta);color:var(--cta-ink)}
+.btn-cta:hover{box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.btn-ghost{color:var(--on-deep);border:1.5px solid rgba(234,246,240,.45)}
+.btn-line{color:var(--green);border:1.5px solid var(--green)}
+.btn svg{width:20px;height:20px;flex:none}
+/* topo */
+.top{position:sticky;top:0;z-index:20;background:var(--deep);color:var(--on-deep);padding-top:env(safe-area-inset-top,0px)}
+.top .in{display:flex;align-items:center;gap:20px;min-height:64px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));max-width:calc(1240px + 10vw);margin:0 auto}
+.logo{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-weight:800;font-size:1.1rem;letter-spacing:-.01em;white-space:nowrap}
+.logo i{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:#46c393;color:#06241a;font-style:normal;font-weight:800}
+.logo span{font-weight:500;opacity:.75}
+.top nav{display:flex;gap:22px;margin-left:auto}
+.top nav a{color:var(--on-deep-2);text-decoration:none;font-weight:600;font-size:.95rem}
+.top nav a:hover{color:#fff}
+.top .btn{min-height:40px;padding:0 16px;font-size:.95rem}
+/* hero */
+.hero{background:var(--deep);color:var(--on-deep);overflow:hidden;padding-bottom:0}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:center}
+.hero .lead{color:var(--on-deep-2)}
+.hero .acts{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.hero small{display:block;margin-top:16px;color:var(--on-deep-2);font-size:.92rem}
+.stage{position:relative;padding:8px 0 0;align-self:end}
+.laptop{border-radius:14px 14px 0 0;background:#1d2a24;padding:10px 10px 0;box-shadow:0 30px 60px rgba(0,0,0,.35)}
+.laptop img{border-radius:6px 6px 0 0;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top left}
+.phone{position:absolute;right:-2%;bottom:-6%;width:27%;border-radius:26px;background:#0b0f0d;padding:7px;box-shadow:0 24px 50px rgba(0,0,0,.45)}
+.phone img{border-radius:20px;aspect-ratio:9/17;object-fit:cover;object-position:top}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line);border-block:1px solid var(--line)}
+.facts div{background:var(--bg);padding:22px max(2vw,16px)}
+.facts b{display:block;font-size:1.05rem}
+.facts span{color:var(--muted);font-size:.95rem}
+/* seções de recurso */
+.feat{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(24px,4vw,64px);align-items:start}
+.feat.rev{grid-template-columns:minmax(0,8fr) minmax(0,4fr)}
+.feat.rev .txt{order:2}
+.txt{position:sticky;top:96px}
+.list{list-style:none;padding:0;margin:22px 0 0;display:grid;gap:14px}
+.list li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px}
+.list li::before{content:"";width:18px;height:18px;margin-top:4px;border-radius:50%;background:var(--green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5 10.5l3 3 7-7' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat}
+.list b{display:block}
+.list span{color:var(--muted);font-size:.97rem}
+.shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.shot{margin:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:zoom-in}
+.shot.wide{grid-column:1/-1}
+.shot img{width:100%;aspect-ratio:1358/589;object-fit:cover;object-position:top left;background:#101814}
+.shot.tall img{aspect-ratio:4/3}
+.shot figcaption{padding:10px 14px;font-size:.92rem;color:var(--muted);border-top:1px solid var(--line)}
+.shot figcaption b{color:var(--ink);font-weight:700}
+/* instagram */
+.ig .shots{grid-template-columns:minmax(0,5fr) minmax(0,5fr) minmax(0,3fr)}
+.ig .shot img{aspect-ratio:auto;height:420px;object-fit:cover}
+.pill{display:inline-block;font-size:.85rem;font-weight:700;padding:3px 10px;border-radius:999px;background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green);margin-bottom:14px}
+/* passos */
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:36px;counter-reset:s}
+.step{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--deep);color:#fff;font-weight:800;margin-bottom:16px}
+.step p{color:var(--muted);font-size:.97rem}
+.privacy{margin-top:28px;padding:20px 24px;border-left:4px solid var(--green);background:var(--card);border-radius:0 12px 12px 0;color:var(--muted);font-size:.97rem;max-width:880px}
+.privacy b{color:var(--ink)}
+/* oferta */
+.offer{background:var(--deep);color:var(--on-deep)}
+.offer .wrap{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:40px;align-items:center}
+.offer .lead{color:var(--on-deep-2)}
+.price{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:28px}
+.price .big{font-size:clamp(2.6rem,6vw,4rem);font-weight:800;line-height:1;letter-spacing:-.03em}
+.price ul{margin:18px 0 22px;padding-left:20px;color:var(--on-deep-2)}
+.price li{margin:6px 0}
+.price .btn{width:100%;justify-content:center}
+.price small{display:block;margin-top:12px;color:var(--on-deep-2);font-size:.9rem;text-align:center}
+/* perguntas */
+.faq{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 24px;margin-top:32px}
+details{border-bottom:1px solid var(--line);padding:14px 0}
+summary{cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between;gap:16px}
+summary::after{content:"+";color:var(--green);font-size:1.4rem;line-height:1}
+details[open] summary::after{content:"–"}
+details p{color:var(--muted);font-size:.97rem}
+footer{border-top:1px solid var(--line);font-size:.95rem;color:var(--muted)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between;align-items:center}
+footer nav{display:flex;flex-wrap:wrap;gap:8px 20px}
+/* ampliar imagem */
+dialog{border:0;padding:0;background:transparent;max-width:min(1400px,96vw);max-height:94vh}
+dialog::backdrop{background:rgba(5,12,9,.85)}
+dialog img{max-height:90vh;width:auto;border-radius:10px}
+dialog button{position:absolute;top:8px;right:8px;width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#111;font-size:1.4rem;cursor:pointer}
+@media(max-width:1000px){.top nav{display:none}.top .in>.btn{margin-left:auto}.ig .shots{grid-template-columns:repeat(2,minmax(0,1fr))}.ig .shot.cel{display:none}}
+@media(max-width:900px){
+ .hero .wrap,.feat,.feat.rev,.offer .wrap{grid-template-columns:minmax(0,1fr)}
+ .feat.rev .txt{order:0}.txt{position:static}
+ .stage{margin-top:12px}
+ .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .steps{grid-template-columns:minmax(0,1fr)}
+ .faq{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+ body{font-size:16px}
+ .top .btn span{display:none}
+ .shots,.ig .shots{grid-template-columns:minmax(0,1fr)}
+ .ig .shot img{height:340px}
+ .phone{width:34%;right:0}
+ .logo span{display:none}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+</style></head><body>
 
-<div class="grid">
-  <div class="card"><h2>Números do canal</h2><p class="muted">Views, tempo assistido, retenção, origem do tráfego e perfil do público, vindos do YouTube Analytics.</p></div>
-  <div class="card"><h2>Vídeos e agenda</h2><p class="muted">Enviar, programar e editar título, descrição, tags e miniatura dos vídeos, sempre a pedido de quem usa o painel.</p></div>
-  <div class="card"><h2>Comentários</h2><p class="muted">Ler, responder e moderar os comentários do canal num lugar só.</p></div>
-  <div class="card"><h2>Claude</h2><p class="muted">Um conector próprio para perguntar ao Claude sobre o seu canal e receber recomendações.</p></div>
+<header class="top"><div class="in">
+  <a class="logo" href="#inicio"><i>J</i>JapaX <span>Central</span></a>
+  <nav><a href="#youtube">YouTube</a><a href="#conteudo">Conteúdo</a><a href="#instagram">Instagram</a><a href="#como-funciona">Como funciona</a><a href="#perguntas">Perguntas</a></nav>
+  <a class="btn btn-cta wa" href="#teste"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.6.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.4.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.3 2.2 2.2 0 0 0 .2-1.3c-.1-.1-.3-.2-.6-.3z"/></svg><span>Testar grátis</span></a>
+</div></header>
+
+<section class="band hero" id="inicio"><div class="wrap">
+  <div style="padding-bottom:clamp(24px,5vw,72px)">
+    <h1>Seu YouTube e seu Instagram num painel só.</h1>
+    <p class="lead">O JapaX - Central mostra os números do seu canal em português claro, diz o que está funcionando e deixa você responder comentários, editar e agendar vídeos sem abrir o Studio. Com o Claude do seu lado para decidir o próximo post.</p>
+    <div class="acts">
+      <a class="btn btn-cta wa" href="#teste">Testar grátis por 30 dias</a>
+      <a class="btn btn-ghost" href="#youtube">Ver o que tem dentro</a>
+    </div>
+    <small>Sem cartão. Você conecta o canal com a sua conta Google e pode tirar o acesso quando quiser.</small>
+  </div>
+  <div class="stage">
+    <div class="laptop"><img src="apresentacao/painel.webp" alt="Visão geral do painel: inscritos, views, minutos assistidos, resumo em poucas palavras e gráfico de views por dia" width="1600" height="1000"></div>
+    <div class="phone"><img src="apresentacao/celular.webp" alt="O mesmo painel aberto no celular" width="480" height="1039" loading="lazy"></div>
+  </div>
+</div></section>
+
+<div class="facts">
+  <div><b>YouTube e Instagram</b><span>Troca de rede com um clique</span></div>
+  <div><b>Em poucas palavras</b><span>Os números viram frases que qualquer um entende</span></div>
+  <div><b>Conector do Claude</b><span>Pergunte sobre o seu canal com os seus dados</span></div>
+  <div><b>Para a equipe toda</b><span>Cada pessoa com o seu nome e senha</span></div>
 </div>
 
-<h2>Como funciona</h2>
-<p>Cada cliente recebe um painel próprio, com senha. Dentro dele, o dono do canal clica em <strong>Conectar canal do YouTube</strong> e autoriza com a conta Google. O JapaX - Central usa os Serviços de API do YouTube só para mostrar os dados do próprio canal e fazer as ações que a equipe pede. Os dados não são vendidos nem compartilhados. Dá para tirar o acesso a qualquer momento em <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
-<p>Detalhes na <a href="/privacidade.html">política de privacidade</a> e nos <a href="/termos.html">termos de uso</a>.</p>
+<section class="band" id="youtube"><div class="wrap feat">
+  <div class="txt">
+    <h2>Entenda o canal sem virar analista.</h2>
+    <p class="lead">Os dados vêm direto do YouTube Analytics e são organizados para responder o que importa: o que cresceu, de onde vem o público e onde as pessoas desistem do vídeo.</p>
+    <ul class="list">
+      <li><div><b>Visão geral com comparação</b><span>Inscritos, views e minutos assistidos contra o período anterior, em 7, 28, 90 dias ou datas que você escolher.</span></div></li>
+      <li><div><b>Mapa do público</b><span>Estados e cidades do Brasil que mais assistem, num mapa de verdade.</span></div></li>
+      <li><div><b>Retenção vídeo a vídeo</b><span>A curva de onde o público sai e a comparação com seus outros vídeos.</span></div></li>
+      <li><div><b>Shorts e vídeos longos separados</b><span>Filtre por formato e veja qual traz mais views e inscritos.</span></div></li>
+    </ul>
+  </div>
+  <div class="shots">
+    <figure class="shot wide"><img src="apresentacao/graficos.webp" alt="Gráficos de views por dia, minutos assistidos e inscritos ganhos e perdidos" loading="lazy"><figcaption><b>Gráficos diários.</b> Views, minutos e inscritos ganhos e perdidos.</figcaption></figure>
+    <figure class="shot tall"><img src="apresentacao/mapa.webp" alt="Mapa do Brasil com estados e cidades do público" loading="lazy"><figcaption><b>Mapa do público.</b> Estados e cidades.</figcaption></figure>
+    <figure class="shot tall"><img src="apresentacao/retencao.webp" alt="Curva de retenção de um vídeo" loading="lazy" style="object-position:center top"><figcaption><b>Retenção.</b> Onde o público sai do vídeo.</figcaption></figure>
+    <figure class="shot wide"><img src="apresentacao/origem.webp" alt="De onde vêm as views e Shorts contra vídeos longos" loading="lazy"><figcaption><b>De onde vêm as views.</b> Busca, feed de Shorts, sites externos e mais.</figcaption></figure>
+  </div>
+</div></section>
 
-<p style="margin-top:24px" class="muted">Já é cliente? Entre pelo endereço do seu painel, que você recebeu na contratação.</p>
+<section class="band tint" id="conteudo"><div class="wrap feat rev">
+  <div class="txt">
+    <h2>Saiba o que postar e cuide de tudo no mesmo lugar.</h2>
+    <p class="lead">O painel lê os seus números e transforma em recomendações. E tudo o que você faria no Studio está a um clique.</p>
+    <ul class="list">
+      <li><div><b>Recomendações automáticas</b><span>Qual vídeo repetir, que gancho está fraco, o melhor dia para postar.</span></div></li>
+      <li><div><b>Antes de postar</b><span>Peça uma avaliação do vídeo ao Claude e depois compare a previsão com o resultado real em 9 e 30 dias.</span></div></li>
+      <li><div><b>Meus vídeos</b><span>Edite título, descrição, tags, miniatura e visibilidade, ou programe a publicação.</span></div></li>
+      <li><div><b>Enviar e agendar</b><span>Suba o vídeo pelo painel já com data e hora de Brasília.</span></div></li>
+      <li><div><b>Comentários</b><span>Veja os que ainda não têm resposta, responda, oculte ou aprove.</span></div></li>
+    </ul>
+  </div>
+  <div class="shots">
+    <figure class="shot wide"><img src="apresentacao/recomendacoes.webp" alt="Lista de recomendações calculadas a partir dos números do canal" loading="lazy"><figcaption><b>Recomendações.</b> Calculadas direto dos dados do canal.</figcaption></figure>
+    <figure class="shot"><img src="apresentacao/meus-videos.webp" alt="Gerenciador de vídeos com edição de título e descrição" loading="lazy"><figcaption><b>Meus vídeos.</b> Editar sem abrir o Studio.</figcaption></figure>
+    <figure class="shot"><img src="apresentacao/comentarios.webp" alt="Caixa de comentários com filtros de respondidos e sem resposta" loading="lazy"><figcaption><b>Comentários.</b> Todos num lugar só.</figcaption></figure>
+    <figure class="shot"><img src="apresentacao/antes-de-postar.webp" alt="Tela Antes de postar para avaliar um vídeo novo" loading="lazy"><figcaption><b>Antes de postar.</b> Nota e palpite do Claude.</figcaption></figure>
+    <figure class="shot"><img src="apresentacao/enviar.webp" alt="Tela para enviar e agendar um vídeo" loading="lazy"><figcaption><b>Enviar vídeo.</b> Com agendamento.</figcaption></figure>
+  </div>
+</div></section>
 
-<footer class="muted">
-JapaX - Central · <a href="/privacidade.html">Privacidade</a> · <a href="/termos.html">Termos de uso</a> · <span class="contato">Contato pelo WhatsApp informado na contratação</span>
-</footer>
-</main>
+<section class="band" id="claude"><div class="wrap feat">
+  <div class="txt">
+    <h2>Pergunte ao Claude sobre o seu canal.</h2>
+    <p class="lead">Perguntas prontas como “por que tenho views mas quase não ganho inscritos?” abrem no Claude já com os dados do canal. Cada painel vem com um conector próprio do Claude.</p>
+    <ul class="list">
+      <li><div><b>Abrir no Claude</b><span>Usa o conector e o Claude busca os números sozinho.</span></div></li>
+      <li><div><b>Copiar com os dados</b><span>Leva a pergunta junto com os números para colar em qualquer conversa.</span></div></li>
+      <li><div><b>Plano de conteúdo</b><span>Próximos vídeos, ganchos e títulos sugeridos a partir do que deu certo.</span></div></li>
+    </ul>
+  </div>
+  <div class="shots">
+    <figure class="shot wide"><img src="apresentacao/claude.webp" alt="Lista de perguntas prontas com os botões Abrir no Claude e Copiar com os dados" loading="lazy"><figcaption><b>Pergunte ao Claude.</b> Resposta simples ou análise completa.</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="band tint ig" id="instagram"><div class="wrap">
+  <span class="pill">Instagram</span>
+  <h2>O Instagram ganhou um painel só dele.</h2>
+  <p class="lead">Conecte a conta profissional e acompanhe alcance, seguidores, salvamentos e os posts que mais alcançaram. Responda comentários e gere um mídia kit em PDF para mandar para marcas.</p>
+  <div class="shots" style="margin-top:32px">
+    <figure class="shot"><img src="apresentacao/instagram.webp" alt="Visão geral do Instagram com seguidores, alcance e posts que mais alcançaram" loading="lazy" style="object-position:top"><figcaption><b>Visão geral.</b> Alcance por dia e melhores posts.</figcaption></figure>
+    <figure class="shot"><img src="apresentacao/midia-kit.webp" alt="Mídia kit com números do YouTube e do Instagram" loading="lazy" style="object-position:top"><figcaption><b>Mídia kit.</b> PDF pronto para marcas.</figcaption></figure>
+    <figure class="shot cel"><img src="apresentacao/instagram-celular.webp" alt="Painel do Instagram no celular" loading="lazy" style="object-position:top"><figcaption><b>No celular.</b></figcaption></figure>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap feat rev">
+  <div class="txt">
+    <h2>Do seu jeito, com suporte de gente.</h2>
+    <p class="lead">Modo Simples para o dia a dia e Detalhado para quem quer tudo. Tema claro ou escuro, cor de destaque e tamanho do texto ficam salvos para cada pessoa.</p>
+    <ul class="list">
+      <li><div><b>Funciona no celular</b><span>Menu lateral vira gaveta e as telas se ajustam.</span></div></li>
+      <li><div><b>Suporte dentro do painel</b><span>Abra um chamado e a resposta aparece na mesma tela.</span></div></li>
+      <li><div><b>Recados da equipe</b><span>Um chat interno para quem cuida do canal, com imagens.</span></div></li>
+    </ul>
+  </div>
+  <div class="shots">
+    <figure class="shot tall"><img src="apresentacao/aparencia.webp" alt="Janela de aparência com tema, cor de destaque e tamanho do texto" loading="lazy" style="object-position:right top"><figcaption><b>Aparência.</b> Tema, cor e tamanho do texto.</figcaption></figure>
+    <figure class="shot tall"><img src="apresentacao/suporte.webp" alt="Tela de suporte com chamados e respostas" loading="lazy" style="object-position:left top"><figcaption><b>Suporte.</b> Chamados com resposta no painel.</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="band tint" id="como-funciona"><div class="wrap">
+  <h2>Como funciona</h2>
+  <div class="steps">
+    <div class="step"><h3>Fale com a gente</h3><p>Chame no WhatsApp e diga o nome do canal. O teste de 30 dias começa assim que o painel fica pronto.</p></div>
+    <div class="step"><h3>Receba o seu painel</h3><p>Cada cliente tem um painel próprio, com endereço e senha. A equipe pode entrar com nomes e senhas separados.</p></div>
+    <div class="step"><h3>Conecte o canal</h3><p>Clique em <b>Conectar canal do YouTube</b>, autorize com a conta Google do canal e os números aparecem. O Instagram conecta do mesmo jeito.</p></div>
+  </div>
+  <div class="privacy"><b>Seus dados continuam seus.</b> O JapaX - Central usa os Serviços de API do YouTube só para mostrar os dados do próprio canal e fazer as ações que a equipe pede no painel. Os dados não são vendidos nem compartilhados. Dá para tirar o acesso a qualquer momento em <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. Detalhes na <a href="privacidade.html">política de privacidade</a> e nos <a href="termos.html">termos de uso</a>.</div>
+</div></section>
+
+<section class="band offer" id="teste"><div class="wrap">
+  <div>
+    <h2 style="max-width:18ch">Teste por 30 dias, sem pagar nada.</h2>
+    <p class="lead">Use o painel completo com o seu canal de verdade. Se gostar, a gente combina o plano mensal. Se não, é só não continuar.</p>
+  </div>
+  <div class="price">
+    <div class="big">30 dias</div>
+    <div style="color:var(--on-deep-2);margin-top:6px">grátis, com tudo liberado</div>
+    <ul>
+      <li>YouTube e Instagram</li>
+      <li>Conector do Claude</li>
+      <li>Mídia kit em PDF</li>
+      <li>Suporte pelo painel e WhatsApp</li>
+    </ul>
+    <a class="btn btn-cta wa" href="#teste">Quero testar pelo WhatsApp</a>
+    <small>Valores do plano mensal: fale conosco. WhatsApp +55 62 98421-6704</small>
+  </div>
+</div></section>
+
+<section class="band" id="perguntas"><div class="wrap">
+  <h2>Perguntas</h2>
+  <div class="faq">
+    <details><summary>Preciso de cartão para testar?</summary><p>Não. O teste de 30 dias é liberado sem cartão e sem compromisso.</p></details>
+    <details><summary>Funciona com qualquer canal?</summary><p>Sim, com qualquer canal do YouTube, de Shorts ou de vídeos longos. Quem conecta precisa ter acesso à conta Google dona do canal.</p></details>
+    <details><summary>E o Instagram?</summary><p>Precisa ser uma conta profissional (Criador ou Empresa). A conexão é feita pelo login do Facebook ligado à conta.</p></details>
+    <details><summary>Preciso pagar o Claude à parte?</summary><p>O painel funciona sem o Claude. Os botões do Claude abrem a sua própria conta no claude.ai, então valem as regras do seu plano lá.</p></details>
+    <details><summary>Mais de uma pessoa pode usar?</summary><p>Pode. Cada pessoa entra com o seu nome e a sua senha, e o painel registra quem fez cada ação.</p></details>
+    <details><summary>O painel pode apagar algo do meu canal?</summary><p>Só quando alguém da equipe pede, clicando no botão. Nada é alterado sozinho.</p></details>
+    <details><summary>Dá para ver impressões e CTR da miniatura?</summary><p>Esses números só existem dentro do YouTube Studio. O painel mostra tudo o que o YouTube libera pela API: views, tempo assistido, retenção, origem do tráfego, público e mais.</p></details>
+    <details><summary>Já sou cliente. Onde entro?</summary><p>Pelo endereço do seu painel, que você recebeu na contratação. Se perdeu, chame no WhatsApp.</p></details>
+  </div>
+</div></section>
+
+<footer class="band" style="padding-block:28px"><div class="wrap">
+  <a class="logo" href="#inicio" style="color:var(--ink)"><i>J</i>JapaX - Central</a>
+  <nav><a href="privacidade.html">Privacidade</a><a href="termos.html">Termos de uso</a><a class="wa-num" href="https://wa.me/5562984216704">WhatsApp +55 62 98421-6704</a></nav>
+</div></footer>
+
+<dialog id="zoom"><img alt=""><button type="button" aria-label="Fechar">×</button></dialog>
+
 <script>
-function contatoLinks(c){  // "WhatsApp +55 62 9... · nome@x.com": cada e-mail e telefone vira link
-  const f = document.createDocumentFragment(), re = /([\w.+-]+@[\w-]+(?:\.[\w-]+)+)|(\+?\d[\d\s().-]{8,}\d)/g;
-  let i = 0, m; c = String(c || "");
-  while ((m = re.exec(c))){
-    if (m.index > i) f.appendChild(document.createTextNode(c.slice(i, m.index)));
-    const a = document.createElement("a"); a.textContent = m[0]; a.target = "_blank"; a.rel = "noopener";
-    if (m[1]) a.href = "mailto:" + m[1];
-    else { const d = m[2].replace(/\D/g, ""); if (d.length < 10 || d.length > 13){ f.appendChild(document.createTextNode(m[0])); i = re.lastIndex; continue; } a.href = "https://wa.me/" + (d.length <= 11 ? "55" + d : d); }
-    f.appendChild(a); i = re.lastIndex;
-  }
-  if (i < c.length) f.appendChild(document.createTextNode(c.slice(i)));
-  return f;
+{
+  const msg = encodeURIComponent("Olá! Quero testar o JapaX - Central por 30 dias.");
+  const wa = "https://wa.me/5562984216704?text=" + msg;
+  document.querySelectorAll("a.wa").forEach(a => { a.href = wa; a.target = "_blank"; a.rel = "noopener"; });
+  const dlg = document.getElementById("zoom"), big = dlg.querySelector("img");
+  document.querySelectorAll(".shot img, .laptop img").forEach(im => im.addEventListener("click", () => {
+    if (!dlg.showModal) return;
+    big.src = im.src; big.alt = im.alt; dlg.showModal();
+  }));
+  dlg.addEventListener("click", () => dlg.close());
 }
-fetch("/api/publico").then(r => r.json()).then(j => {
-  if (j.contato) document.querySelectorAll(".contato").forEach(e => { e.textContent = "Contato: "; e.appendChild(contatoLinks(j.contato)); });
-}).catch(() => {});
 </script>
 </body></html>

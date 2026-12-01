@@ -211,6 +211,14 @@ instalar_codigo_central() {  # cópia do código só do root, usada pelo painel 
   chown -R root:root $BASE/codigo; chmod -R go-w $BASE/codigo
 }
 
+copiar_site() {  # página de apresentação (inicio.html + imagens em apresentacao/), privacidade e termos
+  mkdir -p $BASE/site
+  cp $BASE/codigo/painel/inicio.html $BASE/codigo/painel/privacidade.html $BASE/codigo/painel/termos.html $BASE/site/
+  rm -rf $BASE/site/apresentacao
+  [[ -d $BASE/codigo/painel/apresentacao ]] && cp -r $BASE/codigo/painel/apresentacao $BASE/site/
+  chmod -R a+rX,go-w $BASE/site
+}
+
 ligar() { systemctl enable --now "central-mcp@$1" "central-painel@$1" >/dev/null; systemctl restart "central-mcp@$1" "central-painel@$1"; }
 
 cmd=${1:-}
@@ -567,17 +575,17 @@ EOF
   if [[ -f $BASE/meta-app.env ]]; then echo "No app da Meta (URIs de redirecionamento do OAuth): https://$DOM/instagram/volta"; fi
   ;;
 site-instalar)  # página pública do produto (página inicial, privacidade, termos), sem painel nem login
-  DOM=${2:-}
-  [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh site-instalar central.seudominio.com.br"; exit 1; }
+  DOM=${2:-}; shift 2 2>/dev/null || shift $#; EXTRAS=("$@")   # domínios extras, ex.: japax01.com.br www.japax01.com.br
+  for d in "$DOM" "${EXTRAS[@]}"; do
+    [[ "$d" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh site-instalar central.seudominio.com.br [outros domínios, ex.: seudominio.com.br www.seudominio.com.br]"; exit 1; }
+  done
   instalar_codigo_central
-  mkdir -p $BASE/site
-  cp $BASE/codigo/painel/inicio.html $BASE/codigo/painel/privacidade.html $BASE/codigo/painel/termos.html $BASE/site/
-  chmod 755 $BASE/site; chmod 644 $BASE/site/*.html
+  copiar_site
   printf '%s' "$DOM" > $BASE/site-dominio
   cat > /etc/nginx/sites-available/central-site <<EOF
 server {
     listen 80;
-    server_name $DOM;
+    server_name $DOM ${EXTRAS[*]};
     root $BASE/site;
     location = / { try_files /inicio.html =404; }
     location / { try_files \$uri =404; }
@@ -586,8 +594,12 @@ server {
 EOF
   ln -sf /etc/nginx/sites-available/central-site /etc/nginx/sites-enabled/central-site
   nginx -t -q; systemctl reload nginx
-  if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
-  else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
+  if [[ ${#EXTRAS[@]} -eq 0 && -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
+  else
+    ARGS=(-d "$DOM"); for d in "${EXTRAS[@]}"; do ARGS+=(-d "$d"); done
+    certbot --nginx --cert-name "$DOM" "${ARGS[@]}" --expand --agree-tos -n --redirect -q --register-unsafely-without-email
+  fi
+  for d in "${EXTRAS[@]}"; do echo "Também em: https://$d/"; done
   echo "Site público no ar: https://$DOM/  (privacidade: https://$DOM/privacidade.html, termos: https://$DOM/termos.html)"
   ;;
 opinioes)
@@ -694,7 +706,7 @@ atualizar)
   fi
   if [[ -d $BASE/site ]]; then
     instalar_codigo_central
-    cp $BASE/codigo/painel/inicio.html $BASE/codigo/painel/privacidade.html $BASE/codigo/painel/termos.html $BASE/site/
+    copiar_site
   fi
   garantir_venv
   garantir_unidades
