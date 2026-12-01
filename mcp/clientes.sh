@@ -142,7 +142,7 @@ EOF
   nginx -t -q
   systemctl reload nginx
   if [[ -d /etc/letsencrypt/live/$dom ]]; then
-    certbot install --nginx --cert-name "$dom" -n --redirect -q
+    certbot --nginx --cert-name "$dom" -d "$dom" --keep-until-expiring --agree-tos -n --redirect -q --register-unsafely-without-email
   else
     # a conta do Let's Encrypt já existe (criada pelo instalar.sh), então o e-mail é opcional aqui
     if [[ -n "${EMAIL_CERT:-}" ]]; then certbot --nginx -d "$dom" -m "$EMAIL_CERT" --agree-tos -n --redirect -q
@@ -564,7 +564,7 @@ server {
 EOF
   ln -sf /etc/nginx/sites-available/central-adm /etc/nginx/sites-enabled/central-adm
   nginx -t -q; systemctl reload nginx
-  if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
+  if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot --nginx --cert-name "$DOM" -d "$DOM" --keep-until-expiring --agree-tos -n --redirect -q --register-unsafely-without-email
   else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
   printf 'https://%s/google/volta' "$DOM" > $BASE/google-volta
   aplicar_volta_central
@@ -613,7 +613,7 @@ NGX
     fi
   fi
   if [[ ${#OK[@]} -eq 0 ]]; then
-    if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
+    if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot --nginx --cert-name "$DOM" -d "$DOM" --keep-until-expiring --agree-tos -n --redirect -q --register-unsafely-without-email
     else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
   fi
   for d in "${OK[@]}"; do echo "Também em: https://$d/"; done
@@ -709,7 +709,7 @@ desfazer-migracao)
   rm -f /etc/nginx/sites-enabled/central-$AP
   ln -sf /etc/nginx/sites-available/youtube-mcp /etc/nginx/sites-enabled/youtube-mcp
   nginx -t -q && systemctl reload nginx
-  certbot install --nginx --cert-name "$DOM" -n --redirect -q || true
+  certbot --nginx --cert-name "$DOM" -d "$DOM" --keep-until-expiring --agree-tos -n --redirect -q --register-unsafely-without-email || true
   systemctl enable --now youtube-mcp youtube-painel >/dev/null
   rm -f $ANT/MIGRADO
   mv "$BASE/$AP" "$BASE/.desfeito-$AP-$(date +%Y%m%d%H%M)"
