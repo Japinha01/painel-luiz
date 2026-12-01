@@ -301,7 +301,8 @@ def perfil_do_publico(inicio: str | None = None, fim: str | None = None, video_i
         "genero": dict(met="viewerPercentage", dim="gender"),
         "idade": dict(met="viewerPercentage", dim="ageGroup", ordenar="ageGroup"),
         "paises": dict(met="views,estimatedMinutesWatched,averageViewPercentage", dim="country", ordenar="-views", limite=25),
-        "cidades": dict(met="views,estimatedMinutesWatched", dim="city", ordenar="-views", limite=200),
+        # só cidades do Brasil: sem o filtro, "Santiago" (Chile) caía em Santiago/RS e entravam cidades de outros países
+        "cidades": dict(met="views,estimatedMinutesWatched", dim="city", filtros=com("country==BR"), ordenar="-views", limite=200),
         "dispositivos": dict(met="views,estimatedMinutesWatched", dim="deviceType", ordenar="-views"),
         "sistemas": dict(met="views", dim="operatingSystem", ordenar="-views", limite=10),
         "onde_assistiu": dict(met="views,estimatedMinutesWatched", dim="insightPlaybackLocationType", ordenar="-views"),
@@ -312,6 +313,15 @@ def perfil_do_publico(inicio: str | None = None, fim: str | None = None, video_i
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=5) as ex:
         res = dict(zip(pedidos, ex.map(lambda kw: rel(**kw), pedidos.values())))
+    if res["cidades"] is None:  # se o YouTube recusar o filtro de país, pega sem filtro e fica só com o que está na tabela do IBGE
+        _cidades_com_estado([])  # carrega a tabela do IBGE
+        res["cidades"] = [l for l in (rel(met="views,estimatedMinutesWatched", dim="city", ordenar="-views", limite=200) or [])
+                          if not str(l.get("city") or "").strip() or _CIDADES_BR["cidades"].get(_norm(str(l.get("city", "")).split(",")[0]))]
+    # linha sem nome = views em que o YouTube não sabe a cidade: vira um total à parte, fora da lista e do mapa
+    sem = [l for l in (res["cidades"] or []) if not str(l.get("city") or "").strip()]
+    if res["cidades"] is not None:
+        res["cidades"] = [l for l in res["cidades"] if str(l.get("city") or "").strip()]
+    res["cidades_sem_nome_views"] = sum(int(l.get("views") or 0) for l in sem)
     res["cidades"], res["estados_pelas_cidades"] = _cidades_com_estado(res["cidades"])
     return {"periodo": {"de": i, "ate": f}, **res}
 

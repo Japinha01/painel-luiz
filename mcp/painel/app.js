@@ -647,6 +647,8 @@ function renderMapa(){
   estItems.length ? hbars($("estados"), estItems, it => fmt.format(it.v) + " · " + fmt1.format(it.v / totE * 100) + "%") : vazio("estados", "Nenhuma cidade com views suficientes neste período. Tente “Desde o início”.");
   const cidItems = cids.slice(0, 15).map(c => ({label: c.city + (c.uf ? " · " + c.uf : ""), v: n(c.views)}));
   cidItems.length ? hbars($("cidades"), cidItems, it => fmt.format(it.v) + " · " + fmt1.format(it.v / tot * 100) + "%") : $("cidades").textContent = "";
+  const semNome = n(dados.cidades_sem_nome_views);
+  if (semNome > 0) $("cidades").appendChild(el("p","explain", "Mais " + fmt.format(semNome) + (semNome === 1 ? " view" : " views") + " sem cidade informada pelo YouTube (fora da lista e do mapa)."));
 }
 
 // ---------- retenção ----------
@@ -1833,8 +1835,17 @@ $("cmpAsk").onclick = () => {
 };
 
 // ---------- render principal ----------
+// Rodapé: só nas páginas de números, e com a fonte certa (YouTube ou Instagram)
+const FOOT_YT = "Dados: YouTube Analytics do canal, atualizados a cada 10 minutos. Impressões e CTR de miniatura só aparecem no YouTube Studio.";
+const FOOT_IG = "Dados: Instagram (API da Meta) da conta profissional conectada. Alcance e público podem levar até 48 horas para aparecer.";
+function renderFoot(){
+  const f = $("foot"); if (!f) return;
+  const yt = ["geral","videos","audiencia","retencao","recs"].includes(S.tab), ig = ["ig_geral","ig_posts","ig_publico"].includes(S.tab);
+  f.style.display = (S.plat === "ig" ? ig : yt) ? "" : "none";
+  f.textContent = S.plat === "ig" ? FOOT_IG : FOOT_YT;
+}
 function render(){
-  renderTabs(); renderBanner(); setUpdated();
+  renderTabs(); renderBanner(); setUpdated(); renderFoot();
   if (S.tab === "geral"){ renderGeral(); $("nextCard").hidden = !(prog && prog.length); if (prog && prog.length) renderProgramados($("nextList"), 3); }
   if (S.tab === "videos") renderVideos();
   if (S.tab === "audiencia") renderAudiencia();
@@ -2477,10 +2488,10 @@ function kitYoutube(Y, dias){
   const num = el("div","kit-num");
   const tile = (valor, rot) => { const d = el("div"); d.append(el("b","",valor), el("span","",rot)); num.appendChild(d); };
   tile(compacto(Y.canal.inscritos), "inscritos");
-  tile(compacto(tot.v), "views nos últimos " + dias + " dias");
-  tile(compacto(tot.m / 60), "horas assistidas em " + dias + " dias");
+  tile(compacto(tot.v), (Math.round(tot.v) === 1 ? "view" : "views") + " nos últimos " + dias + " dias");
+  tile(compacto(tot.m / 60), (Math.round(tot.m / 60) === 1 ? "hora assistida" : "horas assistidas") + " em " + dias + " dias");
   if (media != null) tile(compacto(media), "views por vídeo (média dos " + pub.length + " últimos)");
-  if (tot.g > 0) tile("+" + compacto(tot.g), "inscritos novos em " + dias + " dias");
+  if (tot.g > 0) tile("+" + compacto(tot.g), (tot.g === 1 ? "inscrito novo" : "inscritos novos") + " em " + dias + " dias");
   s.appendChild(num);
   const P = Y.publico;
   const gen = pctDe(asArr(P.genero).map(r => ({label: GENDER_NAMES[r.gender] || r.gender, v: n(r.viewerPercentage)})).filter(x => x.v > 0));
