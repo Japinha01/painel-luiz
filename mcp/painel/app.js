@@ -2096,7 +2096,7 @@ function renderAgencia(ag){
   else if (ag.nivel === "conversas") box.appendChild(el("span","chip neutral","Números e conversas"));
   // marca da agência: cor (se a pessoa não escolheu outra em Aparência) e logo
   if (ag.cor && !store.get("bc.cor","")){ if (ag.cor === "verde") delete document.documentElement.dataset.cor; else document.documentElement.dataset.cor = ag.cor; }
-  if (ag.logo && ag.u){ document.querySelectorAll(".marca-ico").forEach(b => { b.textContent = ""; const i = new Image(); i.alt = ""; i.src = ag.u + "logo"; i.onerror = () => { b.textContent = "C"; }; b.appendChild(i); }); }
+  if (ag.logo && ag.u){ document.querySelectorAll(".marca-ico").forEach(b => { b.textContent = ""; b.classList.add("com-logo"); const i = new Image(); i.alt = ""; i.src = ag.u + "logo"; i.onerror = () => { b.textContent = "C"; }; b.appendChild(i); }); }
 }
 // ---------- o canal aprova a agência e escolhe o nível de acesso ----------
 const AG_NIVEIS = [["leitura","Só ver os números","A agência vê os números e relatórios. Não responde, não edita e não envia nada."],

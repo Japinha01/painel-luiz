@@ -316,7 +316,7 @@ server {
     listen 80;
     server_name $2;
     location / {
-        client_max_body_size 1m;
+        client_max_body_size 4m;
         proxy_pass http://127.0.0.1:8891;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
@@ -1072,6 +1072,11 @@ atualizar)
   fi
   if [[ -f /etc/systemd/system/central-agencia.service ]]; then
     agencia_instalar
+    # logo da agência agora vai até 3 MB: sobe o limite do nginx dos sites de agência já criados
+    for f in /etc/nginx/sites-available/central-ag-*; do
+      [[ -f $f ]] && sed -i 's/client_max_body_size 1m;/client_max_body_size 4m;/' "$f"
+    done
+    nginx -t -q 2>/dev/null && systemctl reload nginx 2>/dev/null || true
   fi
   garantir_venv
   garantir_unidades

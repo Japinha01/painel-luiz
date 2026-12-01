@@ -644,7 +644,7 @@ class Agencia(BaseHTTPRequestHandler):
             alterar_dados(ag, lambda dd: dd["marca"].update(cor=cor))
             return self.responder(200, {"ok": True})
         if p == ["logo"] and metodo == "POST":
-            bruto = self.corpo(limite=400_000)
+            bruto = self.corpo(limite=3_000_000)
             if not isinstance(bruto, bytes) or not bruto:
                 raise Erro(400, "Envie a imagem.")
             if bruto[:8] == b"\x89PNG\r\n\x1a\n":
@@ -654,7 +654,7 @@ class Agencia(BaseHTTPRequestHandler):
             elif bruto[:4] == b"RIFF" and bruto[8:12] == b"WEBP":
                 tipo = "image/webp"
             else:
-                raise Erro(400, "Use PNG, JPG ou WEBP (até 400 KB).")
+                raise Erro(400, "Use PNG, JPG ou WEBP (até 3 MB).")
             with Trava(BASE / ag):
                 tmp = BASE / ag / "logo.tmp"
                 tmp.write_bytes(bruto)
