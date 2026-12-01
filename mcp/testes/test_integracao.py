@@ -115,9 +115,14 @@ class Integracao(unittest.TestCase):
         (cls.tmp / "padaria" / "dados" / "tickets.json").write_text(json.dumps([
             {"id": "c" * 16, "assunto": "Chamado antigo", "autor": "Zé", "status": "aberto", "criado_em": "2026-11-30T10:00:00+00:00",
              "atualizado_em": "2026-11-30T10:00:00+00:00", "msgs": [{"de": "cliente", "autor": "Zé", "texto": "Socorro", "em": "2026-11-30T10:00:00+00:00"}]}]))
+        (cls.tmp / "clinica" / "dados" / "recados.json").write_text(json.dumps([
+            {"id": "e" * 16, "autor": "Ana", "texto": "Recado de antes do banco", "em": "2026-11-30T10:00:00+00:00"}]))
+        (cls.tmp / "clinica" / "dados" / "usuarios.json").write_text(json.dumps(["Ana"]))
         cls.env_cli = {"PATH": os.environ.get("PATH", ""), "CENTRAL_BANCO_SU": cls.pg.url_super, "CENTRAL_BANCO_ENV": "/nao-existe"}
         banco.preparar(cls.pg.url_super)
         cls.cli("migrar", str(cls.tmp))
+        for ap in ("padaria", "clinica"):
+            cls.cli("migrar-canal", str(cls.tmp), ap)
         cls.urls = {}
         with psycopg.connect(cls.pg.url_super, autocommit=True) as c:
             cur = c.cursor()
@@ -391,6 +396,30 @@ class Integracao(unittest.TestCase):
         self.assertIn("Chamado antigo", [t["assunto"] for t in itens])
         self.assertIn("Nada para migrar", self.cli("migrar", str(self.tmp)))  # rodar de novo não quebra nem duplica
         self.assertEqual(self.sql_super("SELECT count(*) FROM tickets WHERE id = %s", ("c" * 16,)), [(1,)])
+
+    def test_dados_do_canal_no_banco(self):
+        self.assertFalse((self.tmp / "clinica" / "dados" / "recados.json").exists())
+        self.assertTrue((self.tmp / "clinica" / "dados" / "recados.json.migrado").exists())
+        dono = self.dono_do_canal(P2)
+        textos = [x.get("texto") for x in dono.req("GET", "/api/recados")[2]["itens"]]
+        self.assertIn("Recado de antes do banco", textos)
+        s, _, j = dono.req("POST", "/api/recados", {"texto": "novo no banco"})
+        self.assertEqual(s, 200, j)
+        self.assertFalse((self.tmp / "clinica" / "dados" / "recados.json").exists())  # não volta a gravar arquivo
+        docs = dict(self.sql_super("SELECT nome, jsonb_typeof(dados) FROM canal_docs WHERE canal = 'clinica'"))
+        for nome in ("recados.json", "usuarios.json", "registro.json"):
+            self.assertIn(nome, docs)
+        # a padaria não enxerga nem altera os dados da clínica
+        import psycopg
+        padaria = self.como("canal_padaria")
+        self.assertEqual({r["canal"] for r in padaria.todos("SELECT canal FROM canal_docs")}, {"padaria"})
+        self.assertEqual(padaria.executar("UPDATE canal_docs SET dados = '[]' WHERE canal = 'clinica'"), 0)
+        with self.assertRaises(psycopg.Error):
+            padaria.todos("INSERT INTO canal_docs (canal, nome, dados) VALUES ('clinica', 'senhas.json', '{}')")
+        with self.assertRaises(psycopg.Error):
+            padaria.todos("DELETE FROM canal_docs")
+        resumo = json.loads(self.cli("adm-resumo"))
+        self.assertGreaterEqual(resumo["clinica"]["usuarios"], 1)
 
     def test_chamado_ida_e_volta_com_o_suporte(self):
         dono = self.dono_do_canal(P2)

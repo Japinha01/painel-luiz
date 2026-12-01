@@ -552,9 +552,12 @@ contato)
   echo "Contato de '$2' atualizado."
   ;;
 json)  # lista para o painel ADM
-  python3 - "$BASE" <<'PY'
+  RES=$(cb adm-resumo 2>/dev/null) || RES="{}"  # último acesso, usuários e opiniões (no banco)
+  python3 - "$BASE" "$RES" <<'PY'
 import json, os, subprocess, sys, glob
 base = sys.argv[1]
+try: res = json.loads(sys.argv[2])
+except Exception: res = {}
 def env(p):
     d = {}
     for l in open(p, encoding="utf-8"):
@@ -570,227 +573,26 @@ out = []
 for e in sorted(glob.glob(base + "/*/.env")):
     d = os.path.dirname(e); ap = os.path.basename(d); v = env(e)
     conta = lj(d + "/dados/conta_google.json", {})
-    reg = lj(d + "/dados/registro.json", [])
-    ultimo = next((r for r in reversed(reg) if r.get("acao") == "entrou no painel"), None)
+    rb = res.get(ap)
+    reg = [] if rb else lj(d + "/dados/registro.json", [])
+    ultimo = rb["ultimo_acesso"] if rb else next((r for r in reversed(reg) if r.get("acao") == "entrou no painel"), None)
     out.append({"apelido": ap, "dominio": v.get("MCP_HOST_PUBLICO", ""), "nome": v.get("PAINEL_NOME", ""),
         "contato": v.get("PAINEL_CONTATO", ""), "teste_ate": v.get("PAINEL_TESTE_ATE") or None,
         "cortesia": v.get("PAINEL_CORTESIA") == "1",
         "ativo": sc("is-enabled", f"central-painel@{ap}") == "enabled", "rodando": sc("is-active", f"central-painel@{ap}") == "active",
         "canal": conta.get("canal"), "conectado_em": conta.get("em"), "escrita": bool(conta.get("escrita")),
         "ultimo_acesso": ultimo and {"em": ultimo.get("em"), "autor": ultimo.get("autor")},
-        "usuarios": len(lj(d + "/dados/usuarios.json", [])), "opinioes": len(lj(d + "/dados/opinioes.json", [])),
+        "usuarios": rb["usuarios"] if rb else len(lj(d + "/dados/usuarios.json", [])),
+        "opinioes": rb["opinioes"] if rb else len(lj(d + "/dados/opinioes.json", [])),
         "criado_em": int(os.stat(e).st_ctime)})
 print(json.dumps({"clientes": out, "google_web": os.path.exists(base + "/google-web.env")}, ensure_ascii=False))
 PY
   ;;
 opinioes-json)
-  python3 - "$BASE" <<'PY'
-import json, os, sys, glob
-out = []
-for p in glob.glob(sys.argv[1] + "/*/dados/opinioes.json"):
-    ap = os.path.basename(os.path.dirname(os.path.dirname(p)))
-    try:
-        for o in json.load(open(p, encoding="utf-8")):
-            out.append({**o, "cliente": ap})
-    except Exception:
-        pass
-out.sort(key=lambda o: o.get("em", ""), reverse=True)
-print(json.dumps(out[:500], ensure_ascii=False))
-PY
-  ;;
-tickets-json)  # chamados de suporte de todos os clientes (no banco)
-  cb tickets-json
-  ;;
-ticket)  # ticket <apelido> <id> responder|fechar|reabrir [texto em base64]   (usado pelo painel ADM)
-  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
-  [[ "${3:-}" =~ ^[a-f0-9]{16}$ ]] || { echo "Chamado inválido."; exit 1; }
-  [[ "${4:-}" =~ ^(responder|fechar|reabrir)$ ]] || { echo "Ação inválida."; exit 1; }
-  [[ "${5:-}" =~ ^[A-Za-z0-9+/=]*$ ]] || { echo "Texto inválido."; exit 1; }
-  cb ticket "$2" "$3" "$4" "${5:-}"
-  ;;
-info)  # senha comum e URL do conector (o ADM mostra só quando pedem)
-  validar_apelido "${2:-}"; [[ -f $BASE/$2/.env ]] || { echo "Cliente não existe."; exit 1; }
-  python3 - "$BASE/$2/.env" <<'PY'
-import json, sys
-v = dict(l.rstrip("\n").split("=", 1) for l in open(sys.argv[1], encoding="utf-8") if "=" in l)
-dom = v.get("MCP_HOST_PUBLICO", "")
-print(json.dumps({"senha": v.get("PAINEL_SENHA", ""), "conector": f"https://{dom}/{v.get('MCP_SEGREDO','')}/mcp",
-                  "redirect": v.get("PAINEL_GOOGLE_VOLTA") or f"https://{dom}/api/google/volta",
-                  "central": bool(v.get("PAINEL_GOOGLE_VOLTA")), "site": f"https://{dom}/"}))
-PY
-  ;;
-google-web)
-  [[ "${2:-}" =~ ^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$ ]] || { echo "ID do cliente inválido (termina em .apps.googleusercontent.com)."; exit 1; }
-  [[ "${3:-}" =~ ^[A-Za-z0-9_-]{10,80}$ ]] || { echo "Chave secreta inválida."; exit 1; }
-  mkdir -p $BASE; chmod 711 $BASE
-  umask 077
-  printf 'GOOGLE_CLIENT_ID=%s\nGOOGLE_CLIENT_SECRET=%s\n' "$2" "$3" > $BASE/google-web.env
-  echo "ID do Google salvo. Vale para os clientes criados daqui em diante."
-  ;;
-meta-app)
-  [[ "${2:-}" =~ ^[0-9]{5,25}$ ]] || { echo "Uso: bash clientes.sh meta-app <ID do app> <chave secreta> [ig|fb] [ID da configuração]  (ID do app: só números)"; exit 1; }
-  [[ "${3:-}" =~ ^[a-f0-9]{32}$ ]] || { echo "Chave secreta inválida (32 letras/números; Meta > app > Configurações do app > Básico)."; exit 1; }
-  MODO=""; CONF=""
-  for a in "${@:4}"; do  # ig/fb e o ID da configuração, em qualquer ordem
-    case "$a" in ig|fb) MODO=$a ;; *[!0-9]*|"") echo "Não entendi '$a': use ig (entra pelo Instagram) ou fb (pelo Facebook)."; exit 1 ;; *) CONF=$a ;; esac
-  done
-  [[ -n "$MODO" ]] || { [[ -n "$CONF" ]] && MODO=fb || MODO=ig; }
-  [[ "$MODO" == ig ]] && CONF=""
-  [[ -z "$CONF" || "$CONF" =~ ^[0-9]{5,25}$ ]] || { echo "ID da configuração inválido (só números)."; exit 1; }
-  mkdir -p $BASE; chmod 711 $BASE
-  ( umask 077; printf 'IG_APP_ID=%s\nIG_APP_SECRET=%s\nIG_LOGIN=%s\nIG_CONFIG_ID=%s\n' "$2" "$3" "$MODO" "$CONF" > $BASE/meta-app.env )
-  for d in $BASE/*/; do
-    [[ -f $d/.env ]] || continue
-    ap=$(basename "$d")
-    aplicar_meta "$d/.env"
-    systemctl restart "central-painel@$ap" 2>/dev/null || true
-    echo "  cliente $ap: botão do Instagram ligado"
-  done
-  if [[ -f /opt/youtube-mcp/.env && ! -f /opt/youtube-mcp/MIGRADO ]]; then
-    aplicar_meta /opt/youtube-mcp/.env
-    systemctl restart youtube-painel 2>/dev/null || true
-    echo "  painel antigo (/opt/youtube-mcp): botão do Instagram ligado"
-  fi
-  echo
-  echo "Login pelo: $([[ $MODO == ig ]] && echo Instagram || echo Facebook)"
-  echo "Cadastre UMA vez no app da Meta (URL de redirecionamento do login):"
-  v=$(ig_volta); echo "   ${v:-https://<dominio-do-cliente>/api/instagram/volta  (sem painel ADM: uma por cliente)}"
-  ;;
-adm-instalar)
-  DOM=${2:-}
-  [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh adm-instalar adm.seudominio.com.br"; exit 1; }
-  IP_VPS=$(curl -s4 https://api.ipify.org || true)
-  IP_DNS=$(ip_do_dominio "$DOM")
-  if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
-    echo "O domínio $DOM aponta para '${IP_DNS:-nada}', mas a VPS é $IP_VPS. Crie o registro DNS tipo A e rode de novo."; exit 1
-  fi
-  mkdir -p $BASE; chmod 711 $BASE
-  instalar_codigo_central
-  id centraladm &>/dev/null || useradd --system --home $BASE/adm-dados --shell /usr/sbin/nologin centraladm
-  mkdir -p $BASE/adm-dados; chown centraladm:centraladm $BASE/adm-dados; chmod 700 $BASE/adm-dados
-  echo "centraladm ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh *" > /etc/sudoers.d/central-adm.tmp
-  chmod 440 /etc/sudoers.d/central-adm.tmp
-  visudo -cf /etc/sudoers.d/central-adm.tmp >/dev/null && mv /etc/sudoers.d/central-adm.tmp /etc/sudoers.d/central-adm
-  if [[ ! -f $BASE/adm.env ]]; then
-    while true; do
-      read -rsp "Escolha a senha do painel ADM (mínimo 10 caracteres): " AS; echo
-      [[ ${#AS} -ge 10 && "$AS" != *[\"\'\\\$\`]* ]] && break
-      echo "  Pelo menos 10 caracteres, sem aspas, \$, crase nem barra invertida."
-    done
-    umask 077
-    printf 'ADMIN_SENHA=%s\nADMIN_CHAVE=%s\nADMIN_PORTA=8890\nADMIN_DADOS=%s\nADMIN_CLIENTES=%s\n' \
-      "$AS" "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" "$BASE/adm-dados" "$BASE/codigo/clientes.sh" > $BASE/adm.env
-    umask 022
-  fi
-  garantir_venv
-  banco_instalado || banco_instalar
-  banco_servico $BASE/adm.env ADMIN_BANCO_URL central_adm
-  chown root:centraladm $BASE/adm.env; chmod 640 $BASE/adm.env
-  cat > /etc/systemd/system/central-adm.service <<EOF
-[Unit]
-Description=Painel ADM dos clientes
-After=network-online.target
-
-[Service]
-User=centraladm
-WorkingDirectory=$BASE/codigo
-EnvironmentFile=$BASE/adm.env
-ExecStart=$BASE/venv/bin/python $BASE/codigo/admin_servidor.py
-Restart=always
-RestartSec=5
-ProtectHome=true
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now central-adm >/dev/null; systemctl restart central-adm
-  cat > /etc/nginx/sites-available/central-adm <<EOF
-server {
-    listen 80;
-    server_name $DOM;
-    location / {
-        client_max_body_size 1m;
-        proxy_pass http://127.0.0.1:8890;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_read_timeout 600s;
-    }
-}
-EOF
-  ln -sf /etc/nginx/sites-available/central-adm /etc/nginx/sites-enabled/central-adm
-  nginx -t -q; systemctl reload nginx
-  if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot --nginx --cert-name "$DOM" -d "$DOM" --keep-until-expiring --agree-tos -n --redirect -q --register-unsafely-without-email
-  else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
-  printf 'https://%s/google/volta' "$DOM" > $BASE/google-volta
-  aplicar_volta_central
-  echo "Painel ADM no ar: https://$DOM/"
-  echo "Cadastre UMA vez no Google Cloud (cliente 'Aplicativo da Web' > URIs de redirecionamento):"
-  echo "   https://$DOM/google/volta"
-  echo "Depois disso, cliente novo não precisa de URI própria."
-  if [[ -f $BASE/meta-app.env ]]; then echo "No app da Meta (URIs de redirecionamento do OAuth): https://$DOM/instagram/volta"; fi
-  ;;
-site-instalar)  # página pública do produto (página inicial, privacidade, termos), sem painel nem login
-  DOM=${2:-}; shift 2 2>/dev/null || shift $#; EXTRAS=("$@")   # domínios extras, ex.: japax01.com.br www.japax01.com.br
-  for d in "$DOM" "${EXTRAS[@]}"; do
-    [[ "$d" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh site-instalar central.seudominio.com.br [outros domínios, ex.: seudominio.com.br www.seudominio.com.br]"; exit 1; }
-  done
-  instalar_codigo_central
-  copiar_site
-  printf '%s' "$DOM" > $BASE/site-dominio
-  # Só usa os domínios extras que já apontam para esta VPS (senão o Let's Encrypt recusa todos).
-  MEUS_IPS=" $(hostname -I 2>/dev/null) $(curl -4 -s --max-time 5 https://api.ipify.org 2>/dev/null || true) "
-  OK=()
-  for d in "${EXTRAS[@]}"; do
-    ipd=$(getent ahostsv4 "$d" | awk 'NR==1{print $1}' || true)
-    if [[ -n "$ipd" && "$MEUS_IPS" == *" $ipd "* ]]; then OK+=("$d")
-    else echo "AVISO: $d não aponta para esta VPS (DNS: ${ipd:-sem registro}). Crie um registro A para ele e rode de novo. Pulando."; fi
-  done
-  escrever_site_nginx() {
-    cat > /etc/nginx/sites-available/central-site <<NGX
-server {
-    listen 80;
-    server_name $*;
-    root $BASE/site;
-    location = / { try_files /inicio.html =404; }
-    location / { try_files \$uri =404; }
-    location /api/ { return 404; }
-}
-NGX
-    ln -sf /etc/nginx/sites-available/central-site /etc/nginx/sites-enabled/central-site
-    nginx -t -q; systemctl reload nginx
-  }
-  escrever_site_nginx "$DOM" "${OK[@]}"
-  if [[ ${#OK[@]} -gt 0 ]]; then
-    ARGS=(-d "$DOM"); for d in "${OK[@]}"; do ARGS+=(-d "$d"); done
-    if ! certbot --nginx --cert-name "$DOM" "${ARGS[@]}" --expand --agree-tos -n --redirect -q --register-unsafely-without-email; then
-      echo "AVISO: o certificado com os domínios extras falhou. Deixando só $DOM no ar."
-      OK=(); escrever_site_nginx "$DOM"
-    fi
-  fi
-  if [[ ${#OK[@]} -eq 0 ]]; then
-    if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot --nginx --cert-name "$DOM" -d "$DOM" --keep-until-expiring --agree-tos -n --redirect -q --register-unsafely-without-email
-    else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
-  fi
-  for d in "${OK[@]}"; do echo "Também em: https://$d/"; done
-  echo "Site público no ar: https://$DOM/  (privacidade: https://$DOM/privacidade.html, termos: https://$DOM/termos.html)"
+  cb opinioes-json
   ;;
 opinioes)
-  for d in $BASE/*/; do
-    ap=$(basename "$d")
-    [[ -z "${2:-}" || "$2" == "$ap" ]] || continue
-    [[ -f $d/dados/opinioes.json ]] || continue
-    echo "===== $ap"
-    python3 - "$d/dados/opinioes.json" <<'PY'
-import json, sys
-for o in json.load(open(sys.argv[1])):
-    nota = "-" if o.get("nota") is None else o["nota"]
-    print(f"{o.get('em','')[:16].replace('T',' ')}  {o.get('autor','?')}  nota {nota}  (aba {o.get('aba') or '-'})")
-    if o.get("texto"):
-        print("   " + o["texto"].replace("\n", "\n   "))
-PY
-  done
+  cb opinioes-texto "${2:-}"
   ;;
 migrar-ultra)
   # O painel original do Ultra vira um cliente igual aos outros. Mantém o mesmo domínio, o mesmo caminho
@@ -861,6 +663,7 @@ desfazer-migracao)
   DOM=$(grep '^MCP_HOST_PUBLICO=' "$BASE/$AP/.env" | cut -d= -f2-)
   systemctl disable --now "central-mcp@$AP" "central-painel@$AP" >/dev/null
   # o que mudou no cliente depois da migração volta para a pasta antiga
+  cb docs-exportar "$AP" "$BASE/$AP/dados" || true  # dados que estão no banco voltam a ser arquivos
   rm -rf $ANT/dados; cp -a "$BASE/$AP/dados" $ANT/dados
   chown -R ytmcp:ytmcp $ANT
   rm -f /etc/nginx/sites-enabled/central-$AP
@@ -1073,6 +876,11 @@ atualizar)
   for d in $BASE/*/; do
     [[ -f $d/.env ]] || continue
     ap=$(basename "$d")
+    # dados do canal (usuários, recados, envios...) para o banco, com o painel e o MCP parados (nada se perde no meio)
+    systemctl stop "central-mcp@$ap" "central-painel@$ap" 2>/dev/null || true
+    MIG=$(cb migrar-canal "$BASE" "$ap") || { echo "$MIG"; echo "Falhou ao migrar $ap; religando como estava."
+      systemctl start "central-mcp@$ap" "central-painel@$ap" 2>/dev/null || true; exit 1; }
+    [[ -z "$MIG" ]] || echo "  banco: $MIG"
     copiar_codigo "$d"
     chown -R "cl-$ap:cl-$ap" "$d"
     aplicar_volta_central "$ap"

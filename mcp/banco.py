@@ -1,8 +1,10 @@
 """Postgres da Central (roda num container Docker na VPS, só em 127.0.0.1).
 
-Etapa 1 guarda aqui: agências, equipe das agências, canais de cada agência com a aprovação do canal
-(vínculo), chamados de suporte e o registro do ADM. O resto dos dados de cada canal continua em
-arquivos (etapa 2).
+Etapa 1: agências, equipe das agências, canais de cada agência com a aprovação do canal (vínculo),
+chamados de suporte e o registro do ADM.
+Etapa 2: os dados de cada canal que eram arquivos JSON (usuários, senhas, recados, avaliações, envios,
+atividade, opiniões) viram linhas de canal_docs (um documento JSONB por tipo, por canal). Tokens do
+Google/Instagram e imagens continuam em arquivos.
 
 Quem acessa e com que usuário do banco:
     postgres          superusuário: só o clientes.sh (root) usa, para preparar, migrar e administrar
@@ -23,13 +25,17 @@ try:
     import psycopg
     from psycopg import sql
     from psycopg.rows import dict_row
+    from psycopg.types.json import Jsonb as Json
 except ImportError:  # sem a biblioteca: quem precisa do banco avisa ao usar
     psycopg = None
     sql = None
     dict_row = None
+    Json = None
 
 RE_APELIDO = re.compile(r"^[a-z0-9][a-z0-9-]{1,23}$")
 RE_PROJETO = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
+# arquivos dados/<nome> de cada canal que ficam no banco (etapa 2)
+DOCS_CANAL = ("usuarios.json", "senhas.json", "recados.json", "avaliacoes.json", "agendamentos.json", "registro.json", "opinioes.json")
 NOMES_RESERVADOS = {"central", "postgres", "template0", "template1", "canais", "central_dono", "central_agencia", "central_adm"}
 
 ESQUEMA = r"""
@@ -123,6 +129,19 @@ CREATE TABLE IF NOT EXISTS registro_adm (
     ip   text NOT NULL DEFAULT ''
 );
 
+-- dados de cada canal (antes dados/<nome>.json): um documento por tipo, por canal
+CREATE TABLE IF NOT EXISTS canal_docs (
+    canal         text NOT NULL DEFAULT canal_da_sessao() CHECK (canal ~ '^[a-z0-9][a-z0-9-]{1,23}$'),
+    nome          text NOT NULL CHECK (nome ~ '^[a-z_]{1,40}\.json$'),
+    dados         jsonb NOT NULL,
+    atualizado_em timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (canal, nome)
+);
+ALTER TABLE canal_docs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS so_o_proprio_canal ON canal_docs;
+CREATE POLICY so_o_proprio_canal ON canal_docs TO canais
+    USING (canal = canal_da_sessao()) WITH CHECK (canal = canal_da_sessao());
+
 CREATE TABLE IF NOT EXISTS migracoes (chave text PRIMARY KEY, em timestamptz NOT NULL DEFAULT now());
 
 -- chamados: cada canal só enxerga e mexe nos próprios
@@ -169,6 +188,7 @@ GRANT EXECUTE ON FUNCTION decidir_vinculo(text, text, text, text[]) TO canais;
 GRANT SELECT, INSERT, UPDATE ON tickets TO canais;
 GRANT SELECT, INSERT ON ticket_msgs TO canais;
 GRANT USAGE ON SEQUENCE ticket_msgs_n_seq TO canais;
+GRANT SELECT, INSERT, UPDATE ON canal_docs TO canais;
 
 GRANT SELECT ON agencias, agencia_canais TO central_agencia;
 GRANT UPDATE (cor, logo, logo_tipo) ON agencias TO central_agencia;

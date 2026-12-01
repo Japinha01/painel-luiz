@@ -188,8 +188,11 @@ combinada (`PAINEL_AGENCIA_CHAVE` no `.env` do canal), e a entrada no canal usa 
 ## I. Banco de dados (Postgres no Docker)
 
 Desde 01/12/2026 a Central guarda no Postgres: agências, equipe das agências, canais de cada agência com a
-aprovação e o nível que o canal escolheu, chamados de suporte e o registro do ADM. O resto (tokens, cache,
-recados, avaliações, envios) continua em arquivos por enquanto (etapa 2).
+aprovação e o nível que o canal escolheu, chamados de suporte e o registro do ADM (etapa 1), e os dados de cada
+canal que eram arquivos JSON: usuários, senhas próprias, recados, avaliações, envios/agendamentos, atividade e
+opiniões (etapa 2, tabela `canal_docs`, um documento por tipo e por canal). Continuam em arquivos só os tokens do
+Google/Instagram (`dados/conta_google.json` e afins), as imagens dos recados e os vídeos em envio.
+No `atualizar`, cada canal é parado por alguns segundos enquanto os arquivos dele passam para o banco.
 
 - **Instalação:** automática no próximo `atualizar-painel` (instala o Docker se faltar, sobe o container
   `central-postgres`, cria as tabelas e passa os JSON antigos para o banco). Se o banco não subir, o

@@ -183,7 +183,26 @@ class _Trava:
         _lock_arq.release()
 
 
+BANCO_URL = os.environ.get("PAINEL_BANCO_URL", "").strip()
+_db = None
+
+
+def db() -> "banco.Banco":
+    global _db
+    if _db is None:
+        _db = banco.Banco(BANCO_URL)
+    return _db
+
+
+def _no_banco(nome) -> bool:
+    """Com PAINEL_BANCO_URL, os dados do canal (usuários, senhas, recados...) ficam no Postgres (tabela canal_docs)."""
+    return bool(BANCO_URL) and nome in banco.DOCS_CANAL
+
+
 def ler(nome, padrao):
+    if _no_banco(nome):
+        r = db().um("SELECT dados FROM canal_docs WHERE canal = canal_da_sessao() AND nome = %s", (nome,))
+        return r["dados"] if r else padrao
     p = DADOS / nome
     with _Trava():
         if not p.exists():
@@ -195,6 +214,10 @@ def ler(nome, padrao):
 
 
 def gravar(nome, obj):
+    if _no_banco(nome):
+        db().executar("""INSERT INTO canal_docs (nome, dados) VALUES (%s, %s)
+                         ON CONFLICT (canal, nome) DO UPDATE SET dados = EXCLUDED.dados, atualizado_em = now()""", (nome, banco.Json(obj)))
+        return
     p = DADOS / nome
     tmp = p.with_suffix(".tmp")
     with _Trava():
@@ -203,7 +226,17 @@ def gravar(nome, obj):
 
 
 def alterar(nome, padrao, fn):
-    """Lê, altera e grava sob a mesma trava (evita perder escrita concorrente)."""
+    """Lê, altera e grava sob a mesma trava (evita perder escrita concorrente).
+    No banco, a trava é a da linha (SELECT ... FOR UPDATE): vale também entre o site e o MCP."""
+    if _no_banco(nome):
+        with db().tx() as cur:
+            cur.execute("INSERT INTO canal_docs (nome, dados) VALUES (%s, %s) ON CONFLICT DO NOTHING", (nome, banco.Json(padrao)))
+            cur.execute("SELECT dados FROM canal_docs WHERE canal = canal_da_sessao() AND nome = %s FOR UPDATE", (nome,))
+            atual = cur.fetchone()["dados"]
+            resultado = fn(atual)  # se der erro aqui, nada é gravado (a transação volta)
+            cur.execute("UPDATE canal_docs SET dados = %s, atualizado_em = now() WHERE canal = canal_da_sessao() AND nome = %s",
+                        (banco.Json(atual), nome))
+        return resultado
     p = DADOS / nome
     with _Trava():
         try:
@@ -640,17 +673,6 @@ def info_google() -> dict:
 AGENCIA_CHAVE = os.environ.get("PAINEL_AGENCIA_CHAVE", "").strip()
 NIVEIS_AGENCIA = ("leitura", "conversas", "completo")  # só ver números / números e conversas / tudo
 _passes_usados: dict = {}
-
-
-BANCO_URL = os.environ.get("PAINEL_BANCO_URL", "").strip()
-_db = None
-
-
-def db() -> "banco.Banco":
-    global _db
-    if _db is None:
-        _db = banco.Banco(BANCO_URL)
-    return _db
 
 
 def _iso(v):

@@ -238,6 +238,75 @@ def c_migrar(base):
     print("Migrado: " + ", ".join(feitos) if feitos else "Nada para migrar.")
 
 
+# ---------------------------------------------------------------- dados de cada canal (etapa 2)
+def c_migrar_canal(base, ap):
+    """Passa dados/<nome>.json do canal para canal_docs (rode com o painel e o MCP do canal parados)."""
+    canal_ok(ap)
+    pasta = Path(base) / ap / "dados"
+    feitos = []
+    with b().tx() as cur:
+        for nome in banco.DOCS_CANAL:
+            p = pasta / nome
+            if not p.is_file():
+                continue
+            try:
+                dados = json.loads(p.read_text("utf-8"))
+            except Exception:
+                raise Falha(f"{p} não é um JSON válido; conserte ou mova o arquivo e rode de novo.")
+            cur.execute("INSERT INTO canal_docs (canal, nome, dados) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING nome",
+                        (ap, nome, banco.Json(dados)))
+            if cur.fetchone():
+                feitos.append(nome.removesuffix(".json"))
+    for nome in banco.DOCS_CANAL:  # só depois da transação gravada
+        if banco.RE_APELIDO.match(ap) and (pasta / nome).is_file():
+            _guardar(pasta / nome)
+    if feitos:
+        print(f"{ap}: " + ", ".join(feitos))
+
+
+def c_docs_exportar(ap, pasta):
+    """Escreve os dados do canal de volta em arquivos JSON (para desfazer-migracao do Ultra)."""
+    canal_ok(ap)
+    pasta = Path(pasta)
+    pasta.mkdir(parents=True, exist_ok=True)
+    for r in b().todos("SELECT nome, dados FROM canal_docs WHERE canal = %s", (ap,)):
+        (pasta / r["nome"]).write_text(json.dumps(r["dados"], ensure_ascii=False), "utf-8")
+
+
+def _docs(nome):
+    return {r["canal"]: r["dados"] for r in b().todos("SELECT canal, dados FROM canal_docs WHERE nome = %s", (nome,))}
+
+
+def c_adm_resumo():
+    """Por canal: último acesso, nº de usuários e de opiniões (o 'json' do ADM usa)."""
+    reg, us, op = _docs("registro.json"), _docs("usuarios.json"), _docs("opinioes.json")
+    out = {}
+    for ap in set(reg) | set(us) | set(op):
+        l = reg.get(ap) if isinstance(reg.get(ap), list) else []
+        ultimo = next((x for x in reversed(l) if isinstance(x, dict) and x.get("acao") == "entrou no painel"), None)
+        out[ap] = {"ultimo_acesso": ultimo and {"em": ultimo.get("em"), "autor": ultimo.get("autor")},
+                   "usuarios": len(us.get(ap) or []), "opinioes": len(op.get(ap) or [])}
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def c_opinioes_json():
+    out = [{**o, "cliente": ap} for ap, l in _docs("opinioes.json").items() for o in (l or []) if isinstance(o, dict)]
+    out.sort(key=lambda o: o.get("em", ""), reverse=True)
+    print(json.dumps(out[:500], ensure_ascii=False))
+
+
+def c_opinioes_texto(so=""):
+    for ap, l in sorted(_docs("opinioes.json").items()):
+        if (so and ap != so) or not l:
+            continue
+        print(f"===== {ap}")
+        for o in l:
+            nota = "-" if o.get("nota") is None else o["nota"]
+            print(f"{o.get('em', '')[:16].replace('T', ' ')}  {o.get('autor', '?')}  nota {nota}  (aba {o.get('aba') or '-'})")
+            if o.get("texto"):
+                print("   " + o["texto"].replace("\n", "\n   "))
+
+
 # ---------------------------------------------------------------- agências
 def c_ag_existe(ag):
     ag_existe(ag)
@@ -425,6 +494,8 @@ COMANDOS = {
     "ag-ligar": c_ag_ligar, "ag-desligar": c_ag_desligar, "ag-limite": c_ag_limite, "ag-dominio-canais": c_ag_dominio_canais,
     "ag-plano": c_ag_plano, "ag-convite": c_ag_convite, "ag-json": c_ag_json, "ag-listar": c_ag_listar,
     "tickets-json": c_tickets_json, "ticket": c_ticket,
+    "migrar-canal": c_migrar_canal, "docs-exportar": c_docs_exportar, "adm-resumo": c_adm_resumo,
+    "opinioes-json": c_opinioes_json, "opinioes-texto": c_opinioes_texto,
 }
 
 
