@@ -62,6 +62,16 @@ try{var a=document.documentElement,g=function(k){return localStorage.getItem(k)}
 .plat button[data-plat="yt"][aria-pressed="true"] svg .furo{fill:var(--accent)}
 .plat button[data-plat="ig"] svg circle:not([fill]){stroke:none}
 #aparBox{position:fixed;inset:0;z-index:40;background:color-mix(in srgb,var(--bg) 70%,transparent);display:flex;align-items:flex-start;justify-content:flex-end;padding:72px 16px 16px}
+#agAcessoBox{position:fixed;inset:0;z-index:40;background:color-mix(in srgb,var(--bg) 70%,transparent);display:flex;align-items:flex-start;justify-content:center;padding:72px 16px 16px}
+#agAcessoBox .card{width:min(520px,100%);box-shadow:0 12px 40px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:12px}
+#agAcessoBox .row{justify-content:space-between}
+.ag-niveis{display:flex;flex-direction:column;gap:8px}
+.ag-niveis label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer}
+.ag-niveis label:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.ag-niveis input{margin-top:4px;accent-color:var(--accent)}
+.ag-niveis b{display:block}
+.ag-niveis span{color:var(--muted);font-size:.9rem}
+.ag-pedido .ag-niveis{margin:10px 0}
 #aparBox .card{width:min(360px,100%);box-shadow:0 12px 40px rgba(0,0,0,.25)}
 .apar-op{display:flex;flex-direction:column;gap:6px}
 .cores{display:flex;flex-wrap:wrap;gap:8px}
@@ -556,6 +566,12 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
   <div class="kit-folha" id="kitFolha"></div>
 </div>
 
+<div id="agAcessoBox" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="agAcessoTit">
+    <div class="row"><h2 id="agAcessoTit">Acesso da agência</h2><button class="btn sm" type="button" id="agAcessoFechar">Fechar</button></div>
+    <div id="agAcessoCorpo"></div>
+  </div>
+</div>
 <div id="aparBox" hidden>
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="aparTit">
     <div class="row"><h2 id="aparTit">Aparência</h2><button class="btn sm" type="button" id="aparFechar">Fechar</button></div>
@@ -656,6 +672,7 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
         <button role="menuitem" class="who" id="who" type="button">Minha senha</button>
         <button role="menuitem" id="kitMenuBtn" type="button">Mídia kit</button>
         <button role="menuitem" id="aparBtn" type="button" aria-haspopup="dialog">Aparência</button>
+        <button role="menuitem" id="agAcessoBtn" type="button" hidden>Acesso da agência</button>
         <button role="menuitem" id="suporteBtn" type="button">Suporte</button>
         <button role="menuitem" id="opiniaoBtn" type="button">Dar opinião</button>
         <hr>
@@ -664,6 +681,7 @@ a.btn{color:inherit;text-decoration:none;display:inline-flex;align-items:center}
     </div>
   </header>
 
+  <div id="agPedidoBox" class="banner ag-pedido" hidden></div>
   <div id="testeBox" class="banner" hidden></div>
   <div id="conectarBox" class="banner" hidden>
     <div><strong>Conecte o canal do YouTube.</strong> O painel ainda não está ligado a nenhum canal. Entre com a conta Google dona do canal e autorize; dá para tirar o acesso quando quiser em myaccount.google.com/permissions.</div>

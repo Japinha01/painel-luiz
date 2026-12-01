@@ -353,7 +353,8 @@ function renderAgencias(){
     h.append(tit, el("span","chip " + st[1], st[0])); k.appendChild(h);
     const dl = el("dl"); const add = (t, v) => { dl.append(el("dt","",t)); const dd = el("dd"); if (v instanceof Node) dd.appendChild(v); else dd.textContent = v; dl.append(dd); };
     const ln = el("a","",a.dominio); ln.href = "https://" + a.dominio + "/"; ln.target = "_blank"; ln.rel = "noopener"; add("Site", ln);
-    add("Canais", a.canais.length + " de " + a.limite + (a.canais.length ? ": " + a.canais.map(c => c.nome || c.apelido).join(", ") : ""));
+    const SIT = {pendente:" (aguardando o canal)", recusado:" (recusou)", removido:" (tirou o acesso)"};
+    add("Canais", a.canais.length + " de " + a.limite + (a.canais.length ? ": " + a.canais.map(c => (c.nome || c.apelido) + (SIT[String(c.situacao || "").split(":")[0]] || "")).join(", ") : ""));
     add("Dono", a.dono_ativo ? (a.dono || "ativo") : "ainda não aceitou o convite");
     add("Pessoas", String(a.pessoas)); add("Canais novos em", "<apelido>." + (a.dominio_canais || "—"));
     k.appendChild(dl);
@@ -361,7 +362,7 @@ function renderAgencias(){
     const sel = document.createElement("select"); sel.style.cssText = "border:1px solid var(--line);border-radius:999px;padding:5px 10px;background:var(--bg);color:var(--ink);font:inherit;max-width:180px";
     sel.append(new Option("Pôr cliente…", ""));
     for (const c of (dados ? dados.clientes : [])) if (!deAg.has(c.apelido)) sel.append(new Option(c.nome ? c.nome + " (" + c.apelido + ")" : c.apelido, c.apelido));
-    ac.append(sel, botao("Pôr na agência", "", () => { if (sel.value) acaoAg(a.apelido, "ligar", {cliente: sel.value}); }));
+    ac.append(sel, botao("Pedir para a agência", "", () => { if (sel.value) acaoAg(a.apelido, "ligar", {cliente: sel.value}); }));
     if (a.canais.length){
       const s2 = document.createElement("select"); s2.style.cssText = sel.style.cssText; s2.append(new Option("Tirar canal…", ""));
       for (const c of a.canais) s2.append(new Option(c.nome || c.apelido, c.apelido));

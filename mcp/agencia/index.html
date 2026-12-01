@@ -308,7 +308,7 @@ function renderInicio(m){
   }
   if (!CANAIS){ m.append(el("div","card vazio","Buscando os números de " + EU.canais.length + " canal(is)… na primeira vez pode levar até 1 minuto.")); return; }
   let v = 0, liq = 0, igv = 0, seg = 0, atencao = 0, temYt = false, temIg = false;
-  for (const c of CANAIS){ const n = numeros(c); if (n.views != null){ v += n.views; temYt = true; } if (n.liq != null) liq += n.liq; if (n.igViews != null){ igv += n.igViews; temIg = true; } if (n.igSeg != null) seg += n.igSeg; if (analisar(c).length) atencao++; }
+  for (const c of CANAIS.filter(aprovado)){ const n = numeros(c); if (n.views != null){ v += n.views; temYt = true; } if (n.liq != null) liq += n.liq; if (n.igViews != null){ igv += n.igViews; temIg = true; } if (n.igSeg != null) seg += n.igSeg; if (analisar(c).length) atencao++; }
   const k = el("div","kpis");
   const kpi = (rot, val, sub, cls) => { const d = el("div","k"); d.append(el("small","",rot), el("b","num",val)); if (sub) d.append(el("span", cls || "ok", sub)); k.append(d); };
   if (temYt) kpi("Views no YouTube", curto(v), "soma dos canais");
@@ -322,7 +322,25 @@ function renderInicio(m){
   if (ehDono() && ag.usados < ag.limite){ const n = el("a","cc novo"); n.href = "#adicionar"; n.append(el("span","","+"), el("div","","Adicionar canal"), el("div","ok", (ag.limite - ag.usados) + " vaga(s) no plano")); g.append(n); }
   m.append(g);
 }
+const NIVEL = {leitura:"só vê os números", conversas:"números e conversas", completo:"acesso completo"};
+const aprovado = (c) => !c.vinculo || c.vinculo.status === "aprovado" || c.vinculo.status == null;
+function cardPedido(c){
+  const d = el("article","cc"), st = c.vinculo.status;
+  const h = el("header"); const t = el("div"); t.style.minWidth = "0"; t.append(el("b","",c.nome), el("span","plats", c.dominio || ""));
+  h.append(avatar(c.nome, c.apelido), t); d.append(h);
+  const txt = {pendente:["Aguardando o canal aprovar. Quem cuida do canal vê o pedido ao entrar no painel dele e escolhe o que a agência pode fazer.", ""],
+               recusado:["O canal recusou o pedido da agência.", "bad"], removido:["O canal tirou o acesso da agência.", "bad"]}[st] || ["Sem acesso a este canal.", "bad"];
+  d.append(el("span","aviso " + txt[1], txt[0]));
+  if (ehDono()){
+    const ac = el("div","acoes"); const b = el("button","btn sm warn", st === "pendente" ? "Cancelar pedido" : "Tirar da lista"); b.type = "button";
+    b.onclick = async () => { if (b.dataset.arm !== "1"){ b.dataset.arm = "1"; b.textContent = "Confirmar?"; return; }
+      try{ await api("/api/canais/" + c.apelido, {method:"DELETE"}); EU = await api("/api/eu"); CANAIS = null; render(); carregarCanais(true); }catch(e){ toast(e.message); } };
+    ac.append(b); d.append(ac);
+  }
+  return d;
+}
 function cardCanal(c){
+  if (!aprovado(c)) return cardPedido(c);
   const d = el("article","cc"), cor = corDe(c.apelido);
   const h = el("header"); const t = el("div"); t.style.minWidth = "0";
   const pl = []; if (c.google && c.google.conectado) pl.push("YouTube" + (c.google.canal ? ": " + c.google.canal : "")); if (c.instagram && c.instagram.conectado) pl.push("Instagram" + (c.instagram.usuario ? " @" + c.instagram.usuario : ""));
@@ -344,23 +362,41 @@ function cardCanal(c){
   const al = analisar(c);
   if (al.length) for (const [txt, cls] of al.slice(0,3)) d.append(el("span","aviso " + cls, txt));
   else d.append(el("span","ok","Tudo em dia"));
+  if (c.vinculo && c.vinculo.nivel && c.vinculo.nivel !== "completo") d.append(el("span","plats","O canal liberou: " + NIVEL[c.vinculo.nivel]));
   const ac = el("div","acoes");
   const ab = el("a","btn sm pri","Abrir painel"); ab.href = "/entrar/" + c.apelido; ac.append(ab);
-  if (podeEditar() && c.google && !c.google.conectado && !c.fora){ const y = el("a","btn sm yt","Conectar YouTube"); y.href = "/entrar/" + c.apelido + "?ir=yt"; ac.append(y); }
-  if (podeEditar() && c.instagram && !c.instagram.conectado && !c.fora){ const y = el("a","btn sm ig","Conectar Instagram"); y.href = "/entrar/" + c.apelido + "?ir=ig"; ac.append(y); }
+  const nivelOk = !c.vinculo || !c.vinculo.nivel || c.vinculo.nivel === "completo";
+  if (podeEditar() && nivelOk && c.google && !c.google.conectado && !c.fora){ const y = el("a","btn sm yt","Conectar YouTube"); y.href = "/entrar/" + c.apelido + "?ir=yt"; ac.append(y); }
+  if (podeEditar() && nivelOk && c.instagram && !c.instagram.conectado && !c.fora){ const y = el("a","btn sm ig","Conectar Instagram"); y.href = "/entrar/" + c.apelido + "?ir=ig"; ac.append(y); }
   const rl = el("a","btn sm","Relatório"); rl.href = "/relatorio/" + c.apelido; ac.append(rl);
   d.append(ac);
   return d;
 }
 
 // ---------- adicionar canal ----------
+function cardPedirExistente(){
+  const c = el("div","card"); c.style.maxWidth = "640px";
+  c.innerHTML = '<h2>Pedir um canal que já usa a Central</h2><p class="muted">Escreva o endereço do painel do canal. Quem cuida do canal recebe o pedido no painel dele e escolhe o que a agência pode fazer: só ver os números, números e conversas, ou acesso completo. Até lá o card fica como "aguardando".</p>';
+  const f = el("form"); f.className = "row"; f.style.alignItems = "flex-end";
+  const l = el("label","f"); l.style.flex = "1 1 260px"; l.append(el("span","","Endereço do painel do canal")); const i = el("input"); i.placeholder = "canal.japax01.com.br"; i.required = true; l.append(i);
+  const b = el("button","btn pri","Enviar pedido"); const msg = el("p","msg"); msg.style.flexBasis = "100%";
+  f.append(l, b, msg);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); b.disabled = true; msg.textContent = "";
+    try{ await api("/api/canais/pedir", {method:"POST", json:{endereco:i.value.trim()}}); EU = await api("/api/eu"); CANAIS = null; carregarCanais(true); toast("Pedido enviado. O canal precisa aprovar no painel dele."); location.hash = "#inicio"; }
+    catch(err){ msg.textContent = err.message; }
+    finally{ b.disabled = false; }
+  };
+  c.append(f); return c;
+}
 function renderAdicionar(m){
   const ag = EU.agencia;
   m.append(topo("Adicionar canal", ag.usados + " de " + ag.limite + " canais usados"));
   const c = el("div","card"); c.style.maxWidth = "640px";
-  if (!ag.pode_criar){ c.append(el("p","","Criar canal pelo site ainda não está ligado para esta agência. Fale com o suporte" + (ag.contato ? ": " + ag.contato : ".") )); m.append(c); return; }
   if (ag.usados >= ag.limite){ c.append(el("h2","","Plano cheio"), el("p","muted","Você já usa todos os " + ag.limite + " canais do plano. Para aumentar, fale com o suporte" + (ag.contato ? ": " + ag.contato : ".") )); m.append(c); return; }
-  c.innerHTML = '<h2>Novo canal</h2><p class="muted">Dê um nome (o do cliente ou da marca). O endereço do painel é criado sozinho. Depois é só conectar o YouTube e/ou o Instagram com a conta dona do canal. Leva cerca de 1 minuto.</p>';
+  m.append(cardPedirExistente());
+  if (!ag.pode_criar){ c.append(el("p","","Criar canal novo pelo site ainda não está ligado para esta agência. Fale com o suporte" + (ag.contato ? ": " + ag.contato : ".") )); m.append(c); return; }
+  c.innerHTML = '<h2>Criar canal novo</h2><p class="muted">Dê um nome (o do cliente ou da marca). O endereço do painel é criado sozinho. Depois é só conectar o YouTube e/ou o Instagram com a conta dona do canal. Leva cerca de 1 minuto.</p>';
   const f = el("form"); f.style.display = "flex"; f.style.flexDirection = "column"; f.style.gap = "12px";
   const l = el("label","f"); l.append(el("span","","Nome do canal")); const i = el("input"); i.maxLength = 60; i.required = true; i.placeholder = "Ex.: Pet Shop Amigo"; l.append(i);
   const b = el("button","btn pri","Criar canal"); b.style.alignSelf = "flex-start"; const msg = el("p","msg");

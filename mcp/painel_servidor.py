@@ -637,7 +637,21 @@ def info_google() -> dict:
 # PAINEL_AGENCIA_CHAVE: segredo combinado com o site da agência (clientes.sh agencia-ligar grava no .env).
 # Com ele o site da agência pede o resumo deste canal pela rede interna e abre o painel já logado.
 AGENCIA_CHAVE = os.environ.get("PAINEL_AGENCIA_CHAVE", "").strip()
+NIVEIS_AGENCIA = ("leitura", "conversas", "completo")  # só ver números / números e conversas / tudo
 _passes_usados: dict = {}
+
+
+def vinculo_agencia() -> dict | None:
+    """Situação da agência neste canal (dados/agencia.json): pendente, aprovado, recusado ou removido, e o nível.
+    O canal aprova e escolhe o nível; sem o arquivo (ligado antes da aprovação existir) vale aprovado e completo."""
+    if not AGENCIA_CHAVE:
+        return None
+    v = ler("agencia.json", None)
+    if not isinstance(v, dict):
+        return {"status": "aprovado", "nivel": "completo", "agencia": "", "antigo": True}
+    if v.get("nivel") not in NIVEIS_AGENCIA:
+        v["nivel"] = "leitura"
+    return v
 _passes_lock = threading.Lock()
 
 
@@ -692,10 +706,14 @@ def _tenta(fn, erros, rotulo):
 
 def resumo_para_agencia() -> dict:
     """Números do card do canal no site da agência (usa o mesmo cache das telas)."""
+    v = vinculo_agencia() or {}
+    vinc = {"status": v.get("status"), "nivel": v.get("nivel")}
+    if v.get("status") != "aprovado":  # sem aprovação do canal, a agência não vê números
+        return {"painel": NOME_PAINEL, "vinculo": vinc, "erros": {}}
     erros: dict = {}
     g, i = info_google(), ig.info()
     out = {"painel": NOME_PAINEL, "teste": teste_info(), "google": {"conectado": g["conectado"], "canal": g.get("canal")},
-           "instagram": {"conectado": i["conectado"], "usuario": i.get("usuario"), "vence": i.get("vence")}, "erros": erros}
+           "instagram": {"conectado": i["conectado"], "usuario": i.get("usuario"), "vence": i.get("vence")}, "erros": erros, "vinculo": vinc}
     t = teste_info()
     if t and t["acabou"]:
         return out
@@ -733,6 +751,8 @@ def resumo_para_agencia() -> dict:
 
 def relatorio_para_agencia(q: dict) -> dict:
     """Relatório do mês (ou do período) do canal, para o PDF com a marca da agência."""
+    if (vinculo_agencia() or {}).get("status") != "aprovado":
+        raise ErroHTTP(403, "O canal ainda não aprovou a agência.")
     ini, fim = q.get("inicio", ""), q.get("fim", "")
     if not (RE_DATA.match(ini) and RE_DATA.match(fim)) or ini > fim:
         raise ErroHTTP(400, "Período inválido.")
@@ -856,17 +876,31 @@ class Painel(BaseHTTPRequestHandler):
             nome = self.nome = nome_canonico(nome)
             partes = caminho.strip("/").split("/")[1:]
             alvo = partes[0] if partes else ""
-            if self.sessao.get("ro"):  # convidado da agência só com leitura
-                conectar = metodo == "GET" and partes[1:] == ["conectar"] and (
-                    (alvo == "google" and not info_google()["conectado"]) or (alvo == "instagram" and not ig.info()["conectado"]))
-                volta = metodo == "GET" and partes[1:] == ["volta"] and alvo in ("google", "instagram")
-                if (metodo != "GET" and alvo not in ("sair", "opiniao", "suporte")) or (alvo in ("google", "instagram") and partes[1:2] in (["conectar"], ["volta"]) and not (conectar or volta)):
-                    raise ErroHTTP(403, "Seu acesso a este canal é só para ver os números.")
+            if self.sessao.get("ag"):  # entrou pelo site da agência: vale o que o canal aprovou
+                v = vinculo_agencia()
+                if not v or v.get("status") != "aprovado":
+                    raise ErroHTTP(401, "Este canal não deu (ou tirou) o acesso da agência.")
+                nivel = "leitura" if self.sessao.get("ro") else v.get("nivel", "leitura")
+                self.nivel_agencia = nivel
+                if nivel != "completo":
+                    conectar = metodo == "GET" and partes[1:] == ["conectar"] and (
+                        (alvo == "google" and not info_google()["conectado"]) or (alvo == "instagram" and not ig.info()["conectado"]))
+                    volta = metodo == "GET" and partes[1:] == ["volta"] and alvo in ("google", "instagram")
+                    livres = ("sair", "opiniao", "suporte") + (("recados", "comentarios") if nivel == "conversas" else ())
+                    ig_coment = nivel == "conversas" and alvo == "instagram" and partes[1:2] == ["comentarios"]
+                    if (metodo != "GET" and alvo not in livres and not ig_coment) or alvo == "vinculo" or \
+                            (alvo in ("google", "instagram") and partes[1:2] in (["conectar"], ["volta"]) and not (conectar or volta)):
+                        raise ErroHTTP(403, "Seu acesso a este canal é só para ver os números." if nivel == "leitura"
+                                       else "O canal liberou para a agência só os números e as conversas.")
+                elif alvo == "vinculo" and metodo != "GET":
+                    raise ErroHTTP(403, "Só o próprio canal muda o acesso da agência.")
             t = teste_info()
             if t and t["acabou"] and alvo not in ("eu", "sair", "opiniao", "senha", "suporte"):
                 raise ErroHTTP(402, "O período de teste grátis terminou. Fale com quem te passou o acesso para continuar.")
             if alvo == "opiniao" and metodo == "POST":
                 return self.opiniao(nome)
+            if alvo == "vinculo":
+                return self.vinculo(metodo, nome)
             if alvo == "eu":
                 return self.responder(200, self.sobre_mim(nome))
             if alvo == "senha" and metodo == "POST":
@@ -942,11 +976,52 @@ class Painel(BaseHTTPRequestHandler):
     def sobre_mim(self, nome):
         s = getattr(self, "sessao", None) or {}
         ag = None
+        v = vinculo_agencia()
         if s.get("ag"):
-            ag = {**_ag_limpo(s["ag"]), "so_leitura": bool(s.get("ro"))}
+            nivel = "leitura" if s.get("ro") else (v or {}).get("nivel", "leitura")
+            ag = {**_ag_limpo(s["ag"]), "so_leitura": nivel == "leitura", "nivel": nivel}
+        vinc = None
+        if v and not s.get("ag") and not v.get("antigo"):
+            vinc = {k: v.get(k) for k in ("status", "nivel", "agencia", "agencia_dominio", "pedido_em", "decidido_por", "decidido_em")}
         return {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado(),
                 "senha_propria": bool(senha_pessoal(nome)), "google": info_google(), "instagram": ig.info(), "painel": NOME_PAINEL,
-                "teste": teste_info(), "contato": os.environ.get("PAINEL_CONTATO", ""), "agencia": ag}
+                "teste": teste_info(), "contato": os.environ.get("PAINEL_CONTATO", ""), "agencia": ag, "vinculo": vinc}
+
+    def vinculo(self, metodo, nome):
+        """O canal aprova ou recusa o pedido da agência, muda o nível ou tira o acesso."""
+        if metodo == "GET":
+            return self.responder(200, {"vinculo": self.sobre_mim(nome)["vinculo"]})
+        if metodo != "POST" or self.sessao.get("ag"):
+            raise ErroHTTP(403, "Só o próprio canal muda o acesso da agência.")
+        d = self.corpo_json()
+        acao, nivel = d.get("acao"), d.get("nivel")
+        if acao not in ("aprovar", "nivel", "recusar", "remover"):
+            raise ErroHTTP(400, "Ação inválida.")
+        if acao in ("aprovar", "nivel") and nivel not in NIVEIS_AGENCIA:
+            raise ErroHTTP(400, "Escolha o nível de acesso.")
+        if not AGENCIA_CHAVE:
+            raise ErroHTTP(404, "Nenhuma agência pediu este canal.")
+
+        def f(v):
+            if not v:
+                v.update(status="aprovado", nivel="completo", agencia="")
+            st = v.get("status")
+            if acao == "aprovar" and st not in ("pendente", "recusado", "removido"):
+                raise ErroHTTP(409, "Não há pedido esperando aprovação.")
+            if acao == "nivel" and st != "aprovado":
+                raise ErroHTTP(409, "A agência não está com acesso agora.")
+            if acao == "recusar" and st != "pendente":
+                raise ErroHTTP(409, "Não há pedido esperando aprovação.")
+            if acao in ("aprovar", "nivel"):
+                v.update(status="aprovado", nivel=nivel)
+            else:
+                v["status"] = "recusado" if acao == "recusar" else "removido"
+            v.update(decidido_por=nome, decidido_em=agora_iso())
+            return dict(v)
+        v = alterar("agencia.json", {}, f)
+        rot = {"aprovar": "aprovou a agência", "nivel": "mudou o acesso da agência", "recusar": "recusou a agência", "remover": "tirou o acesso da agência"}[acao]
+        registrar(nome, rot, (v.get("agencia") or "") + (f" ({nivel})" if acao in ("aprovar", "nivel") else ""), self.ip())
+        return self.responder(200, {"ok": True, "vinculo": self.sobre_mim(nome)["vinculo"]})
 
     def agencia(self, metodo, caminho, q):
         """/api/agencia/*: resumo e relatório (pedidos do site da agência) e entrada com passe."""
@@ -954,6 +1029,9 @@ class Painel(BaseHTTPRequestHandler):
             d = confere_passe(q.get("t", ""))
             if not d:
                 return self.redirecionar("/?agencia=expirou")
+            v = vinculo_agencia()
+            if not v or v.get("status") != "aprovado":
+                return self.redirecionar("/?agencia=" + ("pendente" if v and v.get("status") == "pendente" else "sem_acesso"))
             nome = _formatar_nome(txt(d.get("n"), 30)) or "Agência"
             nome = nome_canonico(nome)
             extra = {"ag": _ag_limpo(d.get("ag")), "ro": bool(d.get("ro"))}

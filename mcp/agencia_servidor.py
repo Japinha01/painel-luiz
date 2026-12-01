@@ -386,6 +386,10 @@ class Agencia(BaseHTTPRequestHandler):
                 return self.canais(cfg, m, q.get("fresco") == "1")
             if p == ["canais"] and metodo == "POST":
                 return self.novo_canal(ag, cfg, m)
+            if p == ["canais", "pedir"] and metodo == "POST":
+                return self.pedir_canal(ag, cfg, m)
+            if len(p) == 2 and p[0] == "canais" and metodo == "DELETE":
+                return self.tirar_canal(ag, cfg, m, p[1])
             if len(p) == 3 and p[0] == "canais" and p[2] == "relatorio" and metodo == "GET":
                 return self.relatorio(cfg, m, p[1], q)
             if p and p[0] == "membros":
@@ -531,6 +535,28 @@ class Agencia(BaseHTTPRequestHandler):
         if not RE_AP.match(ap):
             raise Erro(500, "O canal foi criado, mas não deu para ler o endereço. Atualize a página.")
         self.responder(200, {"ok": True, "apelido": ap})
+
+    def pedir_canal(self, ag, cfg, m):
+        """Pede um canal que já usa a Central: ele só aparece com números depois que o canal aprovar."""
+        if m["papel"] != "dono":
+            raise Erro(403, "Só o dono da agência pede canais.")
+        end = txt(self.corpo().get("endereco"), 200).lower()
+        end = re.sub(r"^https?://", "", end).split("/")[0]
+        if not re.match(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", end):
+            raise Erro(400, "Escreva o endereço do painel do canal (ex.: canal.japax01.com.br).")
+        saida = script("agencia-pedir", ag, end)
+        ap = saida.strip().splitlines()[-1].strip() if saida.strip() else ""
+        with _cache_lock:
+            _cache.clear()
+        self.responder(200, {"ok": True, "apelido": ap if RE_AP.match(ap) else ""})
+
+    def tirar_canal(self, ag, cfg, m, ap):
+        if m["papel"] != "dono":
+            raise Erro(403, "Só o dono da agência tira canais.")
+        if not RE_AP.match(ap) or ap not in (cfg.get("canais") or {}):
+            raise Erro(404, "Canal não encontrado.")
+        script("agencia-desligar", ag, ap, timeout=120)
+        self.responder(200, {"ok": True})
 
     # ---- equipe
     def membros(self, ag, cfg, m, metodo, p):

@@ -27,7 +27,9 @@
 # Plano Agência (um login para vários canais; cada canal continua sendo um cliente daqui):
 #   bash clientes.sh agencia-criar <apelido> <dominio> "<Nome da agência>" [limite] [dominio-dos-canais]
 #                                                                     cria a agência (30 dias de teste) e mostra o link do dono
-#   bash clientes.sh agencia-ligar <agencia> <cliente>                põe um cliente que já existe na agência
+#   bash clientes.sh agencia-ligar <agencia> <cliente> [aprovado]     pede um cliente que já existe para a agência
+#                                                                     (o canal aprova no painel dele; "aprovado" pula isso)
+#   bash clientes.sh agencia-pedir <agencia> <endereco-do-canal>      o mesmo, achando o cliente pelo endereço (o site da agência usa)
 #   bash clientes.sh agencia-desligar <agencia> <cliente>             tira o cliente da agência (o painel dele continua)
 #   bash clientes.sh agencia-novo-canal <agencia> "<Nome do canal>"   cria um cliente novo já na agência (o site da agência usa)
 #   bash clientes.sh agencia-limite <agencia> <n>                     quantos canais a agência pode ter
@@ -276,7 +278,9 @@ agencia_instalar() {  # serviço único que atende todas as agências (porta 889
   instalar_codigo_central
   id centralag &>/dev/null || useradd --system --home $AGB --shell /usr/sbin/nologin centralag
   mkdir -p $AGB; chown root:centralag $AGB; chmod 750 $AGB
-  echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-novo-canal *" > /etc/sudoers.d/central-agencia.tmp
+  { echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-novo-canal *"
+    echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-pedir *"
+    echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-desligar *"; } > /etc/sudoers.d/central-agencia.tmp
   chmod 440 /etc/sudoers.d/central-agencia.tmp
   visudo -cf /etc/sudoers.d/central-agencia.tmp >/dev/null && mv /etc/sudoers.d/central-agencia.tmp /etc/sudoers.d/central-agencia
   if [[ ! -f $BASE/agencia.env ]]; then
@@ -335,6 +339,40 @@ agencia_de_cliente() {  # imprime a agência de um cliente (vazio se nenhuma)
     fi
   done
   return 0
+}
+
+vinculo_canal() {  # $1 cliente, $2 agência, $3 aprovado|pendente|apagar: grava dados/agencia.json do canal (o painel lê)
+  python3 - "$BASE/$1/dados" "$2" "$3" "$AGB/$2/config.json" "cl-$1" <<'PY'
+import datetime as dt, fcntl, json, os, pwd, sys
+pasta, ag, modo, cfgp, usuario = sys.argv[1:6]
+os.makedirs(pasta, exist_ok=True)
+arq = os.path.join(pasta, "agencia.json")
+with open(os.path.join(pasta, ".trava"), "a") as tv:  # mesma trava do painel do canal
+    fcntl.flock(tv, fcntl.LOCK_EX)
+    if modo == "apagar":
+        if os.path.exists(arq):
+            os.remove(arq)
+        sys.exit(0)
+    try: c = json.load(open(cfgp, encoding="utf-8"))
+    except Exception: c = {}
+    try: v = json.load(open(arq, encoding="utf-8"))
+    except Exception: v = {}
+    if v.get("agencia_apelido") == ag and v.get("status") == "aprovado" and modo == "pendente":
+        sys.exit(0)  # já aprovado por este canal: não pede de novo
+    agora = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    v = {"agencia_apelido": ag, "agencia": c.get("nome", ag), "agencia_dominio": c.get("dominio", ""), "pedido_em": agora,
+         "status": modo, "nivel": "completo" if modo == "aprovado" else "leitura"}
+    if modo == "aprovado":
+        v.update(decidido_por="(criado pela agência)", decidido_em=agora)
+    tmp = arq + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(v, f, ensure_ascii=False)
+    try:
+        u = pwd.getpwnam(usuario); os.chown(tmp, u.pw_uid, u.pw_gid)
+    except KeyError:
+        pass
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, arq)
+PY
 }
 
 aplicar_plano_canal() {  # $1 agência, $2 cliente: copia o teste/cortesia da agência para o canal
@@ -883,8 +921,23 @@ print(tok)
   echo " Pôr um cliente que já existe: bash clientes.sh agencia-ligar $AG <cliente>"
   echo "================================================================"
   ;;
+agencia-pedir)
+  AG=${2:-}; DOM=$(printf '%s' "${3:-}" | tr 'A-Z' 'a-z' | sed -E 's#^https?://##; s#/.*$##')
+  ag_existe "$AG"
+  [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Endereço do canal inválido (ex.: canal.japax01.com.br)."; exit 1; }
+  AP=""
+  for e in $BASE/*/.env; do
+    [[ -f $e ]] || continue
+    if grep -qx "MCP_HOST_PUBLICO=$DOM" "$e"; then AP=$(basename "$(dirname "$e")"); break; fi
+  done
+  [[ -n "$AP" ]] || { echo "Não achei nenhum painel da Central com o endereço $DOM."; exit 1; }
+  read -r LIM USADOS JA < <(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); k=c.get("canais") or {}; print(int(c.get("limite") or 5), len(k), 1 if sys.argv[2] in k else 0)' "$AGB/$AG/config.json" "$AP")
+  [[ $JA == 1 || $USADOS -lt $LIM ]] || { echo "A agência já usa os $LIM canais do plano."; exit 1; }
+  bash "$0" agencia-ligar "$AG" "$AP" >&2
+  echo "$AP"
+  ;;
 agencia-ligar)
-  AG=${2:-}; AP=${3:-}
+  AG=${2:-}; AP=${3:-}; MODO=pendente; [[ "${4:-}" == aprovado ]] && MODO=aprovado
   ag_existe "$AG"; validar_apelido "$AP"; [[ -f $BASE/$AP/.env ]] || { echo "Cliente '$AP' não existe."; exit 1; }
   OUTRA=$(agencia_de_cliente "$AP")
   [[ -z "$OUTRA" || "$OUTRA" == "$AG" ]] || { echo "O cliente '$AP' já está na agência '$OUTRA'. Tire de lá antes: bash clientes.sh agencia-desligar $OUTRA $AP"; exit 1; }
@@ -893,8 +946,10 @@ agencia-ligar)
   def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE "$CH"
   ag_py "$AG" 'c.setdefault("canais", {})[A[0]] = {"porta": int(A[1]), "chave": A[2], "dominio": A[3], "nome": A[4]}' \
     "$AP" "$(env_de "$AP" PAINEL_PORTA)" "$CH" "$(env_de "$AP" MCP_HOST_PUBLICO)" "$(env_de "$AP" PAINEL_NOME)"
+  vinculo_canal "$AP" "$AG" "$MODO"
   systemctl restart "central-painel@$AP" 2>/dev/null || true
-  echo "Cliente '$AP' agora aparece na agência '$AG'."
+  if [[ $MODO == aprovado ]]; then echo "Cliente '$AP' agora aparece na agência '$AG' (acesso completo)."
+  else echo "Pedido enviado: '$AP' aparece na agência '$AG' quando o canal aprovar no painel dele."; fi
   ;;
 agencia-desligar)
   AG=${2:-}; AP=${3:-}
@@ -904,7 +959,10 @@ c.get("canais", {}).pop(A[0], None)
 for m in d.get("membros", []):
     if isinstance(m.get("canais"), list) and A[0] in m["canais"]: m["canais"].remove(A[0])
 ' "$AP"
-  if [[ -f $BASE/$AP/.env ]]; then def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE ""; systemctl restart "central-painel@$AP" 2>/dev/null || true; fi
+  if [[ -f $BASE/$AP/.env ]]; then
+    def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE ""; vinculo_canal "$AP" "$AG" apagar
+    systemctl restart "central-painel@$AP" 2>/dev/null || true
+  fi
   echo "Cliente '$AP' saiu da agência '$AG' (o painel dele continua no ar)."
   ;;
 agencia-novo-canal)
@@ -925,7 +983,7 @@ print(s if len(s) >= 2 else "canal")' "$NOME")
   CONT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("contato",""))' "$AGB/$AG/config.json")
   bash "$0" criar "$AP" "$AP.$DCAN" "$NOME" "$CONT" >&2
   aplicar_plano_canal "$AG" "$AP"
-  bash "$0" agencia-ligar "$AG" "$AP" >&2
+  bash "$0" agencia-ligar "$AG" "$AP" aprovado >&2
   systemctl restart "central-mcp@$AP" 2>/dev/null || true
   echo "$AP"
   ;;
@@ -969,6 +1027,10 @@ agencia-json)
   python3 - "$AGB" <<'PY'
 import glob, json, os, sys
 out = []
+def st(ap):  # situação do pedido no canal (o canal aprova no painel dele)
+    try: v = json.load(open(os.path.join(os.path.dirname(sys.argv[1]), ap, "dados", "agencia.json"), encoding="utf-8"))
+    except Exception: return "aprovado"
+    return v.get("status", "aprovado") + ("" if v.get("status") != "aprovado" else ":" + v.get("nivel", ""))
 for p in sorted(glob.glob(sys.argv[1] + "/*/config.json")):
     try: c = json.load(open(p, encoding="utf-8"))
     except Exception: continue
@@ -977,7 +1039,7 @@ for p in sorted(glob.glob(sys.argv[1] + "/*/config.json")):
     ms = d.get("membros", [])
     out.append({"apelido": os.path.basename(os.path.dirname(p)), "nome": c.get("nome"), "dominio": c.get("dominio"), "limite": c.get("limite"),
                 "dominio_canais": c.get("dominio_canais"), "teste_ate": c.get("teste_ate"), "cortesia": bool(c.get("cortesia")),
-                "canais": [{"apelido": k, "nome": v.get("nome"), "dominio": v.get("dominio")} for k, v in (c.get("canais") or {}).items()],
+                "canais": [{"apelido": k, "nome": v.get("nome"), "dominio": v.get("dominio"), "situacao": st(k)} for k, v in (c.get("canais") or {}).items()],
                 "pessoas": len(ms), "dono_ativo": any(m.get("papel") == "dono" and m.get("hash") for m in ms),
                 "dono": next((m.get("email") for m in ms if m.get("papel") == "dono" and m.get("email")), ""), "criado_em": c.get("criado_em")})
 print(json.dumps({"agencias": out}, ensure_ascii=False))
@@ -1025,6 +1087,6 @@ atualizar)
   done
   ;;
 *)
-  sed -n 2,38p "$0"; exit 1
+  sed -n 2,40p "$0"; exit 1
   ;;
 esac

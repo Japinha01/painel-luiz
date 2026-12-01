@@ -2093,12 +2093,67 @@ function renderAgencia(ag){
     box.appendChild(l);
   }
   if (ag.so_leitura) box.appendChild(el("span","chip neutral","Só leitura"));
+  else if (ag.nivel === "conversas") box.appendChild(el("span","chip neutral","Números e conversas"));
   // marca da agência: cor (se a pessoa não escolheu outra em Aparência) e logo
   if (ag.cor && !store.get("bc.cor","")){ if (ag.cor === "verde") delete document.documentElement.dataset.cor; else document.documentElement.dataset.cor = ag.cor; }
   if (ag.logo && ag.u){ document.querySelectorAll(".marca-ico").forEach(b => { b.textContent = ""; const i = new Image(); i.alt = ""; i.src = ag.u + "logo"; i.onerror = () => { b.textContent = "C"; }; b.appendChild(i); }); }
 }
+// ---------- o canal aprova a agência e escolhe o nível de acesso ----------
+const AG_NIVEIS = [["leitura","Só ver os números","A agência vê os números e relatórios. Não responde, não edita e não envia nada."],
+                   ["conversas","Números e conversas","Também responde e modera comentários e usa os recados. Não edita nem envia vídeos."],
+                   ["completo","Acesso completo","Pode fazer tudo que você faz no painel: editar, agendar e enviar vídeos, conectar contas."]];
+function agNiveis(nome, atual){
+  const box = el("div","ag-niveis");
+  for (const [v, t, d] of AG_NIVEIS){
+    const l = document.createElement("label"); const i = document.createElement("input"); i.type = "radio"; i.name = nome; i.value = v; i.checked = v === atual;
+    const tx = el("div"); tx.append(el("b","",t), el("span","",d)); l.append(i, tx); box.appendChild(l);
+  }
+  return {box, valor: () => (box.querySelector("input:checked") || {}).value};
+}
+async function agDecidir(acao, nivel){
+  try{ const j = await api("/api/vinculo", {method:"POST", json:{acao, nivel}}); euInfo.vinculo = j.vinculo;
+    toast({aprovar:"Agência aprovada.", nivel:"Acesso da agência atualizado.", recusar:"Pedido recusado.", remover:"A agência não tem mais acesso a este canal."}[acao]);
+    renderVinculo(); if (!$("agAcessoBox").hidden) abrirAcessoAgencia(); }
+  catch(e){ toast(errCopy(e)); }
+}
+function renderVinculo(){
+  const v = euInfo && euInfo.vinculo, box = $("agPedidoBox");
+  $("agAcessoBtn").hidden = !v;
+  box.textContent = ""; box.hidden = !(v && v.status === "pendente");
+  if (box.hidden) return;
+  box.append(el("strong","", (v.agencia || "Uma agência") + " pediu para gerenciar este canal."));
+  box.append(el("p","explain","Se você aprovar, o canal aparece no painel da agência e a equipe dela entra aqui sem sua senha. Escolha o que ela pode fazer. Dá para mudar ou tirar o acesso quando quiser, em Acesso da agência (no menu do seu nome)."));
+  const n = agNiveis("agNivelPedido", "leitura"); box.append(n.box);
+  const r = el("div","row"); r.style.justifyContent = "flex-start"; r.style.gap = "8px";
+  const ok = el("button","btn primary","Aprovar"); ok.type = "button"; ok.onclick = () => agDecidir("aprovar", n.valor());
+  const no = el("button","btn","Recusar"); no.type = "button";
+  no.onclick = () => { if (no.dataset.arm !== "1"){ no.dataset.arm = "1"; no.textContent = "Recusar mesmo?"; return; } agDecidir("recusar"); };
+  r.append(ok, no); box.append(r);
+}
+function abrirAcessoAgencia(){
+  const v = euInfo && euInfo.vinculo, c = $("agAcessoCorpo"); c.textContent = "";
+  if (!v){ c.append(el("p","explain","Nenhuma agência pediu este canal.")); }
+  else if (v.status === "pendente"){ c.append(el("p","explain", (v.agencia || "Uma agência") + " pediu acesso. Responda no aviso no topo da Visão geral.")); }
+  else if (v.status === "aprovado"){
+    c.append(el("p","explain", (v.agencia || "A agência") + (v.agencia_dominio ? " (" + v.agencia_dominio + ")" : "") + " tem acesso a este canal" + (v.decidido_por ? ", liberado por " + v.decidido_por : "") + "."));
+    const n = agNiveis("agNivelMudar", v.nivel); c.append(n.box);
+    const r = el("div","row"); r.style.justifyContent = "flex-start"; r.style.gap = "8px";
+    const sv = el("button","btn primary","Salvar nível"); sv.type = "button"; sv.onclick = () => agDecidir("nivel", n.valor());
+    const rm = el("button","btn","Tirar o acesso da agência"); rm.type = "button"; rm.style.color = "var(--bad)";
+    rm.onclick = () => { if (rm.dataset.arm !== "1"){ rm.dataset.arm = "1"; rm.textContent = "Tirar mesmo?"; return; } agDecidir("remover"); };
+    r.append(sv, rm); c.append(r);
+  } else {
+    c.append(el("p","explain", (v.agencia || "A agência") + (v.status === "recusado" ? " teve o pedido recusado." : " está sem acesso (você tirou).") + " Se mudar de ideia, dá para liberar de novo:"));
+    const n = agNiveis("agNivelVoltar", "leitura"); c.append(n.box);
+    const b = el("button","btn primary","Liberar de novo"); b.type = "button"; b.style.alignSelf = "flex-start"; b.onclick = () => agDecidir("aprovar", n.valor()); c.append(b);
+  }
+  $("agAcessoBox").hidden = false; setTimeout(() => $("agAcessoFechar").focus(), 30);
+}
+$("agAcessoBtn").onclick = abrirAcessoAgencia;
+$("agAcessoFechar").onclick = () => { $("agAcessoBox").hidden = true; };
+$("agAcessoBox").addEventListener("click", (e) => { if (e.target.id === "agAcessoBox") $("agAcessoBox").hidden = true; });
 function start(me){
-  euInfo = me; marcarWho(); renderGoogle(); renderTeste(); marcaPlataforma(); loadSuporte(); renderAgencia(me.agencia);
+  euInfo = me; marcarWho(); renderGoogle(); renderTeste(); marcaPlataforma(); loadSuporte(); renderAgencia(me.agencia); renderVinculo();
   aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
   if (me.teste && me.teste.acabou) return;  // teste terminou: não busca dados
   if (started){ loadAll(false); return; }
@@ -2622,7 +2677,9 @@ function renderSuporte(){
 setInterval(() => { if (euInfo && document.visibilityState === "visible") loadSuporte(); }, 120000);
 buildCtas();
 render();
-if (new URLSearchParams(location.search).get("agencia") === "expirou"){ history.replaceState(null, "", "/"); setTimeout(() => toast("O link da agência expirou. Volte ao site da agência e clique no canal de novo.", 7000), 300); }
+{ const a = new URLSearchParams(location.search).get("agencia");
+  const m = {expirou:"O link da agência expirou. Volte ao site da agência e clique no canal de novo.", pendente:"Este canal ainda não aprovou o pedido da agência.", sem_acesso:"Este canal não deu (ou tirou) o acesso da agência."}[a];
+  if (m){ history.replaceState(null, "", "/"); setTimeout(() => toast(m, 7000), 300); } }
 api("/api/eu").then(start, () => showLogin());
 
 })();
