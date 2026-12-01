@@ -933,6 +933,8 @@ agencia-pedir)
   [[ -n "$AP" ]] || { echo "Não achei nenhum painel da Central com o endereço $DOM."; exit 1; }
   read -r LIM USADOS JA < <(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); k=c.get("canais") or {}; print(int(c.get("limite") or 5), len(k), 1 if sys.argv[2] in k else 0)' "$AGB/$AG/config.json" "$AP")
   [[ $JA == 1 || $USADOS -lt $LIM ]] || { echo "A agência já usa os $LIM canais do plano."; exit 1; }
+  OUTRA=$(agencia_de_cliente "$AP")  # não conta para a agência qual outra agência cuida do canal
+  [[ -z "$OUTRA" || "$OUTRA" == "$AG" ]] || { echo "Este canal não está aceitando pedidos de agência agora."; exit 1; }
   bash "$0" agencia-ligar "$AG" "$AP" >&2
   echo "$AP"
   ;;
