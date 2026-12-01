@@ -155,6 +155,29 @@ Painel fora do clientes.sh: ponha no `.env` `IG_APP_ID=`, `IG_APP_SECRET=` e `IG
 
 Limites da Meta: público (idade, gênero, cidades) só com 100+ seguidores; métricas da conta ficam ~2 anos; seguidores por dia só nos últimos 30 dias; o Instagram não deixa curtir nem fixar comentários pela API.
 
+## H. Plano Agência (um login para vários canais)
+
+Uma agência entra num site só (ex.: `agencia-silva.japax01.com.br`), vê um card por canal com os números
+dos últimos 28 dias e os avisos (comentários sem resposta, conexão vencida, muito tempo sem postar) e abre
+qualquer canal já logado. Cada canal continua sendo um cliente da seção F, com dados e conector próprios.
+
+1. No ADM, em **Nova agência**: apelido, endereço, nome e quantos canais. Ou na VPS:
+   `sudo bash clientes.sh agencia-criar agencia-silva agencia-silva.japax01.com.br "Agência Silva" 5`
+2. Mande o **link do dono** para a agência (ele cria e-mail e senha). Esqueceu a senha: "Link do dono" no ADM
+   ou `agencia-convite`.
+3. Canais: a própria agência cria em **Adicionar canal** (vira `<apelido>.japax01.com.br`) e conecta o YouTube
+   e/ou o Instagram. Para pôr um cliente que já existe: "Pôr na agência" no ADM ou `agencia-ligar <agencia> <cliente>`.
+4. Equipe: o dono convida por link. **Editor** usa o painel completo nos canais marcados; **Só leitura** (cliente
+   final) só vê os números e pode conectar um canal que ainda não esteja conectado.
+5. Marca: logo e cor da agência aparecem no site da agência, nos painéis abertos por ela e no relatório mensal
+   (Relatórios do mês > Salvar PDF).
+6. Plano: `agencia-plano <agencia> teste 30|cortesia|liberar` (ou os botões no ADM) vale para a agência e todos
+   os canais dela. Limite de canais: `agencia-limite`.
+
+Por dentro: um serviço só (`central-agencia`, porta 8891, usuário `centralag`) atende todas as agências; os dados
+ficam em `/opt/central/agencias/<apelido>/`. O resumo de cada canal vem pela rede interna da VPS com uma chave
+combinada (`PAINEL_AGENCIA_CHAVE` no `.env` do canal), e a entrada no canal usa um passe assinado de 60 s e uso único.
+
 ## Comandos úteis na VPS
 
 | Para | Comando |

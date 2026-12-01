@@ -301,14 +301,20 @@ def confere_login(nome: str, senha: str) -> bool:
     return hmac.compare_digest(senha.encode(), SENHA.encode())
 
 
-def assinar(nome):
-    corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + SESSAO_DIAS * 86400,
-                                                 "v": versao_senha(nome)}).encode()).decode()
+def assinar(nome, extra=None, dias=SESSAO_DIAS):
+    corpo = base64.urlsafe_b64encode(json.dumps({"n": nome, "e": int(time.time()) + dias * 86400,
+                                                 "v": versao_senha(nome), **(extra or {})}).encode()).decode()
     sig = hmac.new(CHAVE, corpo.encode(), hashlib.sha256).hexdigest()
     return f"{corpo}.{sig}"
 
 
 def ler_sessao(valor):
+    d = ler_sessao_completa(valor)
+    return d["n"] if d else None
+
+
+def ler_sessao_completa(valor) -> dict | None:
+    """Conteúdo do cookie de login. Quem entrou pela agência traz "ag" (agência, canais, se é só leitura)."""
     try:
         corpo, sig = valor.rsplit(".", 1)
         if not hmac.compare_digest(sig, hmac.new(CHAVE, corpo.encode(), hashlib.sha256).hexdigest()):
@@ -318,9 +324,9 @@ def ler_sessao(valor):
             return None
         if int(d.get("v", 0)) != versao_senha(d["n"]):  # trocou a senha: as outras sessões saem
             return None
-        if SO_SENHA_PESSOAL and not senha_pessoal(d["n"]):
+        if SO_SENHA_PESSOAL and not d.get("ag") and not senha_pessoal(d["n"]):
             return None
-        return d["n"]
+        return d
     except Exception:
         return None
 
@@ -627,6 +633,133 @@ def info_google() -> dict:
             "escrita": bool(token_escrita()), "em": c.get("em"), "autor": c.get("autor"), "pode_conectar": bool(url_publica()) and (bool(c.get("refresh_token")) or not os.environ.get("YT_REFRESH_TOKEN"))}
 
 
+# ---------------------------------------------------------------- plano Agência
+# PAINEL_AGENCIA_CHAVE: segredo combinado com o site da agência (clientes.sh agencia-ligar grava no .env).
+# Com ele o site da agência pede o resumo deste canal pela rede interna e abre o painel já logado.
+AGENCIA_CHAVE = os.environ.get("PAINEL_AGENCIA_CHAVE", "").strip()
+_passes_usados: dict = {}
+_passes_lock = threading.Lock()
+
+
+def confere_passe(t: str) -> dict | None:
+    """Passe de uso único (60 s) gerado pelo site da agência e assinado com PAINEL_AGENCIA_CHAVE."""
+    if not AGENCIA_CHAVE or not t or len(t) > 6000:
+        return None
+    try:
+        corpo, sig = t.rsplit(".", 1)
+        if not hmac.compare_digest(sig, hmac.new(AGENCIA_CHAVE.encode(), b"sso:" + corpo.encode(), hashlib.sha256).hexdigest()):
+            return None
+        d = json.loads(base64.urlsafe_b64decode(corpo))
+        agora = time.time()
+        if not isinstance(d, dict) or d.get("e", 0) <= agora or d.get("e", 0) > agora + 300 or not d.get("n") or not d.get("r"):
+            return None
+        with _passes_lock:
+            for k in [k for k, v in _passes_usados.items() if v < agora]:
+                _passes_usados.pop(k, None)
+            if d["r"] in _passes_usados:
+                return None
+            _passes_usados[d["r"]] = d["e"]
+        return d
+    except Exception:
+        return None
+
+
+def _ag_limpo(ag) -> dict:
+    """Só o que o painel precisa do passe: nome e endereço da agência, canais, cor e logo."""
+    ag = ag if isinstance(ag, dict) else {}
+    u = str(ag.get("u") or "")
+    if not re.match(r"^https://[a-z0-9.-]+/$", u):
+        u = ""
+    canais = []
+    for c in (ag.get("c") or [])[:40]:
+        if isinstance(c, list) and len(c) == 2 and re.match(r"^[a-z0-9][a-z0-9-]{1,23}$", str(c[0])):
+            canais.append([str(c[0]), txt(c[1], 60)])
+    cor = str(ag.get("cor") or "")
+    return {"n": txt(ag.get("n"), 60), "u": u, "c": canais, "cor": cor if cor in ("azul", "roxo", "laranja", "rosa", "grafite", "verde") else "",
+            "logo": bool(ag.get("logo")), "a": str(ag.get("a") or "") if re.match(r"^[a-z0-9][a-z0-9-]{1,23}$", str(ag.get("a") or "")) else ""}
+
+
+def _tenta(fn, erros, rotulo):
+    try:
+        return fn()
+    except (ToolError, ErroHTTP) as e:
+        erros[rotulo] = str(getattr(e, "msg", e))[:300]
+    except Exception as e:  # noqa: BLE001
+        print("agência:", rotulo, repr(e), flush=True)
+        erros[rotulo] = "erro interno"
+    return None
+
+
+def resumo_para_agencia() -> dict:
+    """Números do card do canal no site da agência (usa o mesmo cache das telas)."""
+    erros: dict = {}
+    g, i = info_google(), ig.info()
+    out = {"painel": NOME_PAINEL, "teste": teste_info(), "google": {"conectado": g["conectado"], "canal": g.get("canal")},
+           "instagram": {"conectado": i["conectado"], "usuario": i.get("usuario"), "vence": i.get("vence")}, "erros": erros}
+    t = teste_info()
+    if t and t["acabou"]:
+        return out
+    if g["conectado"]:
+        yt = {}
+        yt["resumo"] = _tenta(lambda: chamar("canal_resumo", {})[0], erros, "yt")
+        if yt["resumo"]:
+            yt["comparar"] = _tenta(lambda: chamar("comparar_periodos", {"dias": 28})[0], erros, "yt_comparar")
+            dia = _tenta(lambda: chamar("metricas_diarias", {})[0], erros, "yt_diario") or []
+            yt["diario"] = [[x.get("day"), x.get("views", 0)] for x in dia][-28:]
+            vids = _tenta(lambda: chamar("listar_videos", {"limite": 10})[0], erros, "yt_videos") or []
+            pub = [v for v in vids if v.get("visibilidade") == "public" and not v.get("agendado_para")]
+            yt["ultimo_video"] = pub[0]["publicado"] if pub else None
+            yt["programados"] = sum(1 for v in vids if v.get("agendado_para"))
+            if comentarios_configurado():
+                com = _tenta(lambda: chamar("comentarios_recentes", {"limite": 50})[0], erros, "yt_comentarios") or []
+                yt["sem_resposta"] = sum(1 for c in com if c.get("moderacao") == "publicado" and not c.get("do_canal")
+                                         and not c.get("respondido_pelo_canal"))
+                yt["em_analise"] = sum(1 for c in com if c.get("moderacao") == "em_analise")
+        out["yt"] = yt
+    if i["conectado"]:
+        igd = {}
+        p = _tenta(lambda: chamar("ig_resumo", {})[0], erros, "ig")
+        if p:
+            igd["perfil"] = {"seguidores": p.get("followers_count"), "posts": p.get("media_count"), "usuario": p.get("username"),
+                             "foto": p.get("profile_picture_url")}
+            m = _tenta(lambda: chamar("ig_metricas", {})[0], erros, "ig_metricas") or {}
+            igd["totais"] = {k: (m.get("totais") or {}).get(k) for k in ("views", "reach", "accounts_engaged", "total_interactions", "seguiram", "deixaram_de_seguir")}
+            igd["diario"] = [[x.get("dia"), x.get("alcance", 0)] for x in m.get("por_dia", [])][-28:]
+            posts = _tenta(lambda: chamar("ig_posts", {"limite": 5})[0], erros, "ig_posts") or []
+            igd["ultimo_post"] = (posts[0].get("publicado") or "")[:10] if posts else None
+        out["ig"] = igd
+    return out
+
+
+def relatorio_para_agencia(q: dict) -> dict:
+    """Relatório do mês (ou do período) do canal, para o PDF com a marca da agência."""
+    ini, fim = q.get("inicio", ""), q.get("fim", "")
+    if not (RE_DATA.match(ini) and RE_DATA.match(fim)) or ini > fim:
+        raise ErroHTTP(400, "Período inválido.")
+    erros: dict = {}
+    out = {"painel": NOME_PAINEL, "inicio": ini, "fim": fim, "erros": erros}
+    if info_google()["conectado"]:
+        out["yt"] = {
+            "resumo": _tenta(lambda: chamar("canal_resumo", {})[0], erros, "yt"),
+            "comparar": _tenta(lambda: chamar("comparar_periodos", {"inicio": ini, "fim": fim})[0], erros, "yt_comparar"),
+            "diario": [[x.get("day"), x.get("views", 0)] for x in (_tenta(lambda: chamar("metricas_diarias", {"inicio": ini, "fim": fim})[0], erros, "yt_diario") or [])],
+            "melhores": [{k: v.get(k) for k in ("titulo", "views", "averageViewPercentage", "subscribersGained", "nota")}
+                         for v in (_tenta(lambda: chamar("melhores_videos", {"inicio": ini, "fim": fim, "top": 5})[0], erros, "yt_melhores") or [])],
+            "formatos": _tenta(lambda: chamar("shorts_vs_longos", {"inicio": ini, "fim": fim})[0], erros, "yt_formatos"),
+        }
+    if ig.info()["conectado"]:
+        m = _tenta(lambda: chamar("ig_metricas", {"inicio": ini, "fim": fim})[0], erros, "ig_metricas") or {}
+        posts = _tenta(lambda: chamar("ig_posts", {"limite": 40})[0], erros, "ig_posts") or []
+        no_mes = [p for p in posts if ini <= (p.get("publicado") or "")[:10] <= fim]
+        perfil = _tenta(lambda: chamar("ig_resumo", {})[0], erros, "ig") or {}
+        out["ig"] = {"seguidores": perfil.get("followers_count"), "usuario": perfil.get("username"), "totais": m.get("totais") or {},
+                     "diario": [[x.get("dia"), x.get("alcance", 0)] for x in m.get("por_dia", [])],
+                     "posts_no_periodo": len(no_mes),
+                     "melhores": [{k: p.get(k) for k in ("tipo", "legenda", "alcance", "curtidas", "comentarios", "publicado")}
+                                  for p in sorted(no_mes, key=lambda p: -(p.get("alcance") or 0))[:5]]}
+    return out
+
+
 # ---------------------------------------------------------------- HTTP
 class ErroHTTP(Exception):
     def __init__(self, codigo, msg):
@@ -661,11 +794,18 @@ class Painel(BaseHTTPRequestHandler):
             self.wfile.write(corpo)
 
     def usuario(self):
+        self.sessao = {}
         for parte in (self.headers.get("Cookie") or "").split(";"):
             k, _, v = parte.strip().partition("=")
             if k == COOKIE:
-                return ler_sessao(v)
+                self.sessao = ler_sessao_completa(v) or {}
+                return self.sessao.get("n")
         return None
+
+    def chave_agencia_ok(self) -> bool:
+        """Pedido do site da agência: vem direto da VPS (sem passar pelo nginx) e traz a chave combinada."""
+        return bool(AGENCIA_CHAVE) and not self.headers.get("X-Real-IP") and self.client_address[0] in ("127.0.0.1", "::1") \
+            and hmac.compare_digest((self.headers.get("X-Agencia") or "").encode(), AGENCIA_CHAVE.encode())
 
     def corpo_json(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -708,12 +848,20 @@ class Painel(BaseHTTPRequestHandler):
             if caminho == "/api/publico" and metodo == "GET":  # tela de entrada: nome do painel e do canal
                 return self.responder(200, {"painel": NOME_PAINEL, "canal": conta_google().get("canal") or os.environ.get("PAINEL_CANAL", ""),
                                             "contato": os.environ.get("PAINEL_CONTATO", ""), "teste": teste_info()})
+            if caminho.startswith("/api/agencia/"):
+                return self.agencia(metodo, caminho, q)
             nome = self.usuario()
             if not nome:
                 raise ErroHTTP(401, "Entre com a senha do painel.")
             nome = self.nome = nome_canonico(nome)
             partes = caminho.strip("/").split("/")[1:]
             alvo = partes[0] if partes else ""
+            if self.sessao.get("ro"):  # convidado da agência só com leitura
+                conectar = metodo == "GET" and partes[1:] == ["conectar"] and (
+                    (alvo == "google" and not info_google()["conectado"]) or (alvo == "instagram" and not ig.info()["conectado"]))
+                volta = metodo == "GET" and partes[1:] == ["volta"] and alvo in ("google", "instagram")
+                if (metodo != "GET" and alvo not in ("sair", "opiniao", "suporte")) or (alvo in ("google", "instagram") and partes[1:2] in (["conectar"], ["volta"]) and not (conectar or volta)):
+                    raise ErroHTTP(403, "Seu acesso a este canal é só para ver os números.")
             t = teste_info()
             if t and t["acabou"] and alvo not in ("eu", "sair", "opiniao", "senha", "suporte"):
                 raise ErroHTTP(402, "O período de teste grátis terminou. Fale com quem te passou o acesso para continuar.")
@@ -792,9 +940,40 @@ class Painel(BaseHTTPRequestHandler):
         return f"{COOKIE}={assinar(nome)}; Path=/; Max-Age={SESSAO_DIAS * 86400}; HttpOnly; Secure; SameSite=Lax"
 
     def sobre_mim(self, nome):
+        s = getattr(self, "sessao", None) or {}
+        ag = None
+        if s.get("ag"):
+            ag = {**_ag_limpo(s["ag"]), "so_leitura": bool(s.get("ro"))}
         return {"nome": nome, "upload": upload_configurado(), "comentarios": comentarios_configurado(),
                 "senha_propria": bool(senha_pessoal(nome)), "google": info_google(), "instagram": ig.info(), "painel": NOME_PAINEL,
-                "teste": teste_info(), "contato": os.environ.get("PAINEL_CONTATO", "")}
+                "teste": teste_info(), "contato": os.environ.get("PAINEL_CONTATO", ""), "agencia": ag}
+
+    def agencia(self, metodo, caminho, q):
+        """/api/agencia/*: resumo e relatório (pedidos do site da agência) e entrada com passe."""
+        if caminho == "/api/agencia/entrar" and metodo == "GET":
+            d = confere_passe(q.get("t", ""))
+            if not d:
+                return self.redirecionar("/?agencia=expirou")
+            nome = _formatar_nome(txt(d.get("n"), 30)) or "Agência"
+            nome = nome_canonico(nome)
+            extra = {"ag": _ag_limpo(d.get("ag")), "ro": bool(d.get("ro"))}
+            ck = f"{COOKIE}={assinar(nome, extra, dias=7)}; Path=/; Max-Age={7 * 86400}; HttpOnly; Secure; SameSite=Lax"
+            registrar(nome, "entrou pela agência", extra["ag"]["n"], self.ip())
+            ir = {"yt": "/api/google/conectar", "ig": "/api/instagram/conectar"}.get(d.get("ir"), "/")
+            self.send_response(302)
+            self.send_header("Location", ir)
+            self.send_header("Set-Cookie", ck)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if not self.chave_agencia_ok():
+            raise ErroHTTP(404, "Não encontrado.")
+        if caminho == "/api/agencia/resumo" and metodo == "GET":
+            return self.responder(200, resumo_para_agencia())
+        if caminho == "/api/agencia/relatorio" and metodo == "GET":
+            return self.responder(200, relatorio_para_agencia(q))
+        raise ErroHTTP(404, "Não encontrado.")
 
     def opiniao(self, nome):
         d = self.corpo_json()

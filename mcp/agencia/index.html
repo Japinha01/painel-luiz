@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Agência</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{
+  --bg:#f3f5f4; --panel:#ffffff; --ink:#12201b; --muted:#5b6b64; --line:#dfe5e2;
+  --accent:#0d7a5c; --accent-soft:#d8efe6; --amber:#8a5300; --amber-soft:#fbecd3;
+  --bad:#b3261e; --bad-soft:#f8dedb; --on-accent:#fff; --ig:#c2387a;
+  --f-display:"Sora",ui-sans-serif,system-ui,sans-serif; --f-body:"Inter",ui-sans-serif,system-ui,sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0e1513; --panel:#16201d; --ink:#e4ece8; --muted:#94a69e; --line:#26332f;
+  --accent:#3fc496; --accent-soft:#173b30; --amber:#e6a23c; --amber-soft:#3a2c14;
+  --bad:#ef7d74; --bad-soft:#3d1c1a; --on-accent:#06140f; --ig:#ef86b6; color-scheme:dark}}
+:root[data-cor="azul"]{--accent:#2563c9;--accent-soft:#dde8fb}
+:root[data-cor="roxo"]{--accent:#7a4fc4;--accent-soft:#ebe2fa}
+:root[data-cor="laranja"]{--accent:#c25a12;--accent-soft:#fbe6d6}
+:root[data-cor="rosa"]{--accent:#c2387a;--accent-soft:#f9dfeb}
+:root[data-cor="grafite"]{--accent:#3f4a55;--accent-soft:#e3e7eb}
+@media (prefers-color-scheme: dark){
+  :root[data-cor="azul"]{--accent:#6fa3f0;--accent-soft:#16253d}
+  :root[data-cor="roxo"]{--accent:#b394ef;--accent-soft:#2a2140}
+  :root[data-cor="laranja"]{--accent:#f0995a;--accent-soft:#3d2616}
+  :root[data-cor="rosa"]{--accent:#ef86b6;--accent-soft:#3d1a2b}
+  :root[data-cor="grafite"]{--accent:#b8c4cf;--accent-soft:#262d33}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body)}
+h1,h2,h3{font-family:var(--f-display);letter-spacing:-.02em;line-height:1.15;margin:0}
+h1{font-size:1.5rem} h2{font-size:1.15rem} h3{font-size:1rem}
+a{color:var(--accent)}
+button,input,select{font:inherit}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:6px;min-height:38px}
+.btn:hover{border-color:var(--accent)} .btn:disabled{opacity:.55;cursor:default}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.sm{padding:4px 10px;min-height:30px;font-size:.86rem;border-radius:8px}
+.btn.warn{color:var(--bad);border-color:var(--bad)}
+.btn.yt{background:#d4351c;border-color:#d4351c;color:#fff}.btn.ig{background:var(--ig);border-color:var(--ig);color:#fff}
+input,select{width:100%;border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:var(--bg);color:var(--ink);font-size:16px}
+label.f{display:flex;flex-direction:column;gap:4px}
+label.f span{font-size:.85rem;color:var(--muted);font-weight:500}
+.muted{color:var(--muted)} .num{font-variant-numeric:tabular-nums}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;max-width:min(92vw,520px);z-index:50}
+.msg{font-size:.9rem;color:var(--bad);min-height:1.2em;margin:0}
+/* entrada */
+.centro{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+.centro form{width:min(380px,100%);display:flex;flex-direction:column;gap:12px}
+.logo{width:40px;height:40px;border-radius:11px;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font:700 16px var(--f-display);flex:none;overflow:hidden}
+.logo img{width:100%;height:100%;object-fit:contain;background:#fff}
+/* app */
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:16px 12px;display:flex;flex-direction:column;gap:3px;position:sticky;top:0;height:100vh;overflow-y:auto}
+.marca{display:flex;gap:10px;align-items:center;padding:2px 6px 14px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.marca b{font:600 15px var(--f-display);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.marca span{font-size:12px;color:var(--muted)}
+.rot{font-size:12px;color:var(--muted);padding:10px 8px 4px}
+.it{border:0;background:none;color:var(--ink);text-align:left;font-weight:500;font-size:14px;padding:8px;border-radius:9px;cursor:pointer;display:flex;gap:9px;align-items:center;width:100%;text-decoration:none}
+.it:hover{background:var(--accent-soft)}
+.it.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.it .nome{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.av{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font:700 11px var(--f-display);color:#fff;flex:none}
+.it .dot{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--amber);flex:none}
+.pe{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+main{padding:20px clamp(16px,3vw,32px) 64px;display:flex;flex-direction:column;gap:16px;max-width:1240px;width:100%}
+.topo{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+.menu-btn{display:none}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:10px}
+.k{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.k small{color:var(--muted);font-size:13px}
+.k b{display:block;font:700 22px var(--f-display);white-space:nowrap}
+.up{color:var(--accent);font-size:13px;font-weight:600}.dn{color:var(--bad);font-size:13px;font-weight:600}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.cc{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.cc header{display:flex;gap:10px;align-items:center}
+.cc header .av{width:36px;height:36px;border-radius:10px;font-size:14px}
+.cc header b{font:600 15px var(--f-display);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plats{font-size:12px;color:var(--muted)}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;font-size:12px;color:var(--muted)}
+.nums b{display:block;font:600 16px var(--f-display);color:var(--ink);white-space:nowrap}
+.spark{height:36px;width:100%;display:block}
+.aviso{font-size:13px;background:var(--amber-soft);color:var(--amber);border-radius:8px;padding:5px 8px;font-weight:600}
+.aviso.bad{background:var(--bad-soft);color:var(--bad)}
+.ok{font-size:13px;color:var(--muted)}
+.cc .acoes{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
+.novo{text-decoration:none;border:1.5px dashed var(--line);background:none;align-items:center;justify-content:center;color:var(--muted);min-height:200px;cursor:pointer;font-weight:600}
+.novo span{font-size:30px;color:var(--accent);line-height:1}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:13px}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+.pill.cin{background:var(--line);color:var(--muted)} .pill.amb{background:var(--amber-soft);color:var(--amber)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.chks{display:flex;flex-wrap:wrap;gap:6px 14px}
+.chks label{display:flex;gap:6px;align-items:center;font-size:14px}
+.chks input{width:auto}
+.secret{font-family:ui-monospace,Menlo,monospace;font-size:.85rem;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;overflow-wrap:anywhere}
+.cores{display:flex;gap:8px;flex-wrap:wrap}
+.cores button{width:38px;height:38px;border-radius:50%;border:3px solid transparent;cursor:pointer}
+.cores button[aria-pressed="true"]{border-color:var(--ink)}
+.vazio{padding:28px;text-align:center;color:var(--muted)}
+/* relatório */
+.folha{background:#fff;color:#12201b;border-radius:14px;border:1px solid var(--line);padding:clamp(18px,4vw,40px);display:flex;flex-direction:column;gap:22px;max-width:900px}
+.folha .k{background:#f6f8f7;border-color:#e3e8e5}
+.folha .k small,.folha .muted,.folha th{color:#5b6b64}
+.folha th,.folha td{border-color:#e3e8e5}
+.folha-cab{display:flex;justify-content:space-between;gap:16px;align-items:center;border-bottom:3px solid var(--accent);padding-bottom:14px}
+.folha-cab .logo{width:52px;height:52px}
+.fig{height:180px;width:100%}
+@media print{
+  body{background:#fff} aside,.nao-imprime,.toast{display:none!important}
+  .app{display:block} main{padding:0;max-width:none} .folha{border:0;padding:0;max-width:none}
+  @page{margin:14mm}
+}
+@media (max-width:800px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  aside{position:fixed;inset:0 auto 0 0;width:min(280px,86vw);z-index:30;transform:translateX(-105%);transition:transform .2s}
+  body.menu-aberto aside{transform:none;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+  .menu-btn{display:inline-flex}
+}
+</style>
+</head>
+<body>
+<div id="entrada" class="centro" hidden>
+  <form class="card" id="fLogin">
+    <div class="row"><div class="logo" id="lgLogo">A</div><div><h1 id="lgNome">Agência</h1><span class="muted">Painel de canais</span></div></div>
+    <label class="f"><span>E-mail</span><input type="email" id="lgEmail" autocomplete="username" required></label>
+    <label class="f"><span>Senha</span><input type="password" id="lgSenha" autocomplete="current-password" required></label>
+    <button class="btn pri" id="lgBtn">Entrar</button>
+    <p class="msg" id="lgMsg"></p>
+    <p class="muted" style="margin:0;font-size:13px">Esqueceu a senha? Peça ao dono da agência um link novo.</p>
+  </form>
+</div>
+
+<div id="convite" class="centro" hidden>
+  <form class="card" id="fConvite">
+    <div class="row"><div class="logo" id="cvLogo">A</div><div><h1 id="cvAg">Convite</h1><span class="muted" id="cvPapel"></span></div></div>
+    <label class="f"><span>Seu nome</span><input id="cvNome" maxlength="40" required></label>
+    <label class="f"><span>E-mail (para entrar)</span><input type="email" id="cvEmail" autocomplete="username" required></label>
+    <label class="f"><span>Crie uma senha (8 ou mais caracteres)</span><input type="password" id="cvSenha" autocomplete="new-password" minlength="8" required></label>
+    <button class="btn pri" id="cvBtn">Entrar na agência</button>
+    <p class="msg" id="cvMsg"></p>
+  </form>
+</div>
+
+<div class="app" id="app" hidden>
+  <aside id="side">
+    <div class="marca"><div class="logo" id="sdLogo">A</div><div style="min-width:0"><b id="sdNome">Agência</b><span id="sdPlano"></span></div></div>
+    <a class="it" href="#inicio" data-v="inicio">▦ Todos os canais</a>
+    <div class="rot">Canais</div>
+    <div id="sdCanais"></div>
+    <div class="rot">Agência</div>
+    <a class="it" href="#relatorios" data-v="relatorios">Relatórios do mês</a>
+    <a class="it so-dono" href="#adicionar" data-v="adicionar">+ Adicionar canal</a>
+    <a class="it so-dono" href="#equipe" data-v="equipe">Equipe e acessos</a>
+    <a class="it so-dono" href="#marca" data-v="marca">Marca da agência</a>
+    <a class="it" href="#conta" data-v="conta">Minha conta</a>
+    <div class="pe"><span id="sdQuem"></span><button class="btn sm" id="sair" type="button" style="align-self:flex-start">Sair</button></div>
+  </aside>
+  <main id="main"></main>
+</div>
+
+<script>
+(() => {
+const $ = (id) => document.getElementById(id);
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function toast(m, ms){ const t = el("div","toast",m); document.body.appendChild(t); setTimeout(() => t.remove(), ms || 3200); }
+async function api(path, opts){
+  opts = opts || {};
+  const h = {"X-Agencia-Site":"1"}; if (opts.json !== undefined) h["Content-Type"] = "application/json"; if (opts.tipo) h["Content-Type"] = opts.tipo;
+  let r; try{ r = await fetch(path, {method: opts.method || "GET", headers: h, body: opts.json !== undefined ? JSON.stringify(opts.json) : opts.body, credentials:"same-origin"}); }
+  catch(e){ throw new Error("Sem conexão com o site da agência."); }
+  let j = null; try{ j = await r.json(); }catch(e){}
+  if (r.status === 401 && opts.login !== false) mostrarLogin();
+  if (!r.ok) throw new Error((j && j.erro) || ("Erro " + r.status));
+  return j;
+}
+const nf = new Intl.NumberFormat("pt-BR");
+function curto(n){ if (n == null || isNaN(n)) return "—"; const a = Math.abs(n); if (a >= 1e6) return (n/1e6).toFixed(1).replace(".", ",") + " mi"; if (a >= 1e4) return (n/1e3).toFixed(1).replace(".", ",") + " mil"; return nf.format(Math.round(n)); }
+const sinal = (n) => n == null ? "—" : (n > 0 ? "+" : n < 0 ? "−" : "") + curto(Math.abs(n));
+const CORES = ["#0d7a5c","#2563c9","#c25a12","#c2387a","#7a4fc4","#3f4a55","#b86e00","#1f8a9e"];
+function corDe(s){ let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return CORES[h % CORES.length]; }
+function iniciais(n){ const p = (n || "?").split(/\s+/).filter(w => w.length > 2); return ((p[0] || n || "?")[0] + (p[1] ? p[1][0] : "")).toUpperCase(); }
+function avatar(nome, ap, cls){ const a = el("span","av " + (cls || ""), iniciais(nome)); a.style.background = corDe(ap || nome); return a; }
+function diasDesde(iso){ if (!iso) return null; const d = new Date(iso.slice(0,10) + "T12:00:00"); return Math.floor((Date.now() - d) / 86400000); }
+function spark(pts, cor){
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"); s.setAttribute("class","spark"); s.setAttribute("viewBox","0 0 100 36"); s.setAttribute("preserveAspectRatio","none");
+  const v = (pts || []).map(p => Number(p[1]) || 0); if (v.length < 2) return s;
+  const mx = Math.max(...v), mn = Math.min(...v), xy = v.map((y,i) => [(i/(v.length-1)*100).toFixed(2), (33 - (y-mn)/((mx-mn)||1)*29).toFixed(2)]);
+  const area = document.createElementNS(ns,"polygon"); area.setAttribute("points", "0,36 " + xy.map(p => p.join(",")).join(" ") + " 100,36"); area.setAttribute("fill", cor); area.setAttribute("opacity",".14");
+  const lin = document.createElementNS(ns,"polyline"); lin.setAttribute("points", xy.map(p => p.join(",")).join(" ")); lin.setAttribute("fill","none"); lin.setAttribute("stroke", cor); lin.setAttribute("stroke-width","2"); lin.setAttribute("vector-effect","non-scaling-stroke");
+  s.append(area, lin); return s;
+}
+
+let EU = null, CANAIS = null, CARREGANDO = false, MEMBROS = null;
+const ehDono = () => EU && EU.papel === "dono";
+const podeEditar = () => EU && EU.papel !== "leitura";
+
+function aplicarMarca(nome, cor, logo){
+  if (cor && cor !== "verde") document.documentElement.dataset.cor = cor; else delete document.documentElement.dataset.cor;
+  document.title = nome || "Agência";
+  for (const id of ["lgLogo","cvLogo","sdLogo"]){
+    const b = $(id); b.textContent = "";
+    if (logo){ const i = new Image(); i.alt = ""; i.src = "/logo?v=" + Date.now(); i.onerror = () => { b.textContent = iniciais(nome); }; b.appendChild(i); }
+    else b.textContent = iniciais(nome || "A");
+  }
+  $("lgNome").textContent = nome || "Agência"; $("sdNome").textContent = nome || "Agência";
+}
+
+// ---------- análise de cada canal ----------
+function analisar(c){
+  const al = [];
+  const yt = c.yt || {}, ig = c.ig || {}, er = c.erros || {};
+  if (c.fora) al.push(["Painel fora do ar: " + c.fora, "bad"]);
+  if (c.teste && c.teste.acabou) al.push(["Teste grátis do canal acabou", "bad"]);
+  else if (c.teste && c.teste.dias <= 5) al.push(["Teste do canal acaba em " + c.teste.dias + " dia(s)", ""]);
+  const g = c.google || {}, i = c.instagram || {};
+  if (!c.fora && !g.conectado && !i.conectado) al.push(["Nenhuma conta conectada ainda", ""]);
+  if (er.yt) al.push([/invalid_grant|expir|revog|401/i.test(er.yt) ? "Conexão do YouTube expirou: conecte de novo" : "YouTube com erro: " + er.yt.slice(0,90), "bad"]);
+  if (er.ig) al.push([/venceu|expir|190/i.test(er.ig) ? "Conexão do Instagram expirou: conecte de novo" : "Instagram com erro: " + er.ig.slice(0,90), "bad"]);
+  const dv = diasDesde(yt.ultimo_video); if (g.conectado && yt.resumo && dv != null && dv >= 10 && !yt.programados) al.push(["Nenhum vídeo há " + dv + " dias", ""]);
+  if (yt.sem_resposta) al.push([yt.sem_resposta + (yt.sem_resposta === 1 ? " comentário sem resposta" : " comentários sem resposta"), ""]);
+  if (yt.em_analise) al.push([yt.em_analise + " comentário(s) em análise", ""]);
+  const dp = diasDesde(ig.ultimo_post); if (i.conectado && ig.perfil && dp != null && dp >= 10) al.push(["Nenhum post no Instagram há " + dp + " dias", ""]);
+  if (i.vence){ const [d,m,a] = i.vence.split("/"); const f = Math.round((new Date(a, m-1, d) - Date.now()) / 86400000); if (f <= 7) al.push(["Acesso ao Instagram vence em " + Math.max(f,0) + " dia(s)", ""]); }
+  return al;
+}
+function numeros(c){
+  const yt = c.yt || {}, ig = c.ig || {}, cp = yt.comparar || {};
+  const views = cp.atual ? cp.atual.views : null, var_ = cp.variacao_pct ? cp.variacao_pct.views : null;
+  const igViews = ig.totais ? (ig.totais.views || ig.totais.reach) : null;
+  return {views, var_, inscritos: yt.resumo ? yt.resumo.inscritos : null, liq: cp.atual ? cp.atual.inscritos_liquidos : null,
+          seguidores: ig.perfil ? ig.perfil.seguidores : null, igSeg: ig.totais ? ((ig.totais.seguiram || 0) - (ig.totais.deixaram_de_seguir || 0)) : null, igViews};
+}
+
+// ---------- navegação ----------
+function vista(){ return (location.hash || "#inicio").slice(1).split("/")[0] || "inicio"; }
+window.addEventListener("hashchange", () => { document.body.classList.remove("menu-aberto"); render(); });
+function marcarMenu(){
+  const v = vista();
+  document.querySelectorAll("aside .it").forEach(a => a.classList.toggle("on", a.dataset.v === v));
+  document.querySelectorAll(".so-dono").forEach(a => { a.hidden = !ehDono(); });
+}
+function topo(titulo, sub, extra){
+  const t = el("div","topo"), e = el("div","row");
+  const mb = el("button","btn sm menu-btn","☰"); mb.type = "button"; mb.setAttribute("aria-label","Abrir menu"); mb.onclick = () => document.body.classList.toggle("menu-aberto");
+  const tt = el("div"); tt.append(el("h1","",titulo)); if (sub) tt.append(el("div","muted",sub));
+  e.append(mb, tt); t.append(e); if (extra) t.append(extra); return t;
+}
+function render(){
+  if (!EU) return;
+  marcarMenu(); renderLado();
+  const m = $("main"); m.textContent = "";
+  const v = vista();
+  if (location.pathname.startsWith("/relatorio/")) return renderRelatorio(m);
+  if (v === "equipe" && ehDono()) return renderEquipe(m);
+  if (v === "adicionar" && ehDono()) return renderAdicionar(m);
+  if (v === "marca" && ehDono()) return renderMarcaTela(m);
+  if (v === "conta") return renderConta(m);
+  if (v === "relatorios") return renderRelatorios(m);
+  return renderInicio(m);
+}
+function renderLado(){
+  const b = $("sdCanais"); b.textContent = "";
+  const porAp = Object.fromEntries((CANAIS || []).map(c => [c.apelido, c]));
+  for (const c of EU.canais){
+    const a = el("a","it"); a.href = "/entrar/" + c.apelido; a.title = "Abrir o painel de " + c.nome;
+    a.append(avatar(c.nome, c.apelido), el("span","nome", c.nome));
+    if (porAp[c.apelido] && analisar(porAp[c.apelido]).length) a.append(el("span","dot"));
+    b.appendChild(a);
+  }
+  if (!EU.canais.length) b.appendChild(el("div","ok","  Nenhum canal ainda."));
+  const ag = EU.agencia;
+  $("sdPlano").textContent = ag.usados + " de " + ag.limite + " canais" + (ag.cortesia ? " · cortesia" : ag.teste ? (ag.teste.acabou ? " · teste acabou" : " · teste: " + ag.teste.dias + " dias") : "");
+  $("sdQuem").textContent = (EU.nome || EU.email) + " · " + ({dono:"dono", editor:"editor", leitura:"só leitura"}[EU.papel]);
+}
+
+// ---------- início ----------
+async function carregarCanais(fresco){
+  if (CARREGANDO) return; CARREGANDO = true;
+  try{ const j = await api("/api/canais" + (fresco ? "?fresco=1" : "")); CANAIS = j.canais; }
+  catch(e){ toast(e.message); if (!CANAIS) CANAIS = []; }
+  finally{ CARREGANDO = false; }
+  if (["inicio",""].includes(vista()) && !location.pathname.startsWith("/relatorio/")) render(); else renderLado();
+}
+function renderInicio(m){
+  const ex = el("div","row");
+  const at = el("button","btn","Atualizar"); at.type = "button"; at.onclick = () => { CANAIS = null; render(); carregarCanais(true); };
+  ex.append(at);
+  if (ehDono()){ const ad = el("a","btn pri","+ Adicionar canal"); ad.href = "#adicionar"; ex.append(ad); }
+  m.append(topo("Todos os canais", "Últimos 28 dias", ex));
+  const ag = EU.agencia;
+  if (ag.teste && ag.teste.acabou) m.append(el("div","aviso bad","O teste grátis da agência terminou. Fale com o suporte para continuar" + (ag.contato ? ": " + ag.contato : ".")));
+  else if (ag.teste && ag.teste.dias <= 7) m.append(el("div","aviso","Teste grátis da agência: faltam " + ag.teste.dias + " dia(s)."));
+  if (!EU.canais.length){
+    const c = el("div","card vazio");
+    c.append(el("h2","","Nenhum canal ainda"), el("p","", ehDono() ? "Adicione o primeiro canal e conecte o YouTube ou o Instagram dele." : "O dono da agência ainda não liberou nenhum canal para você."));
+    if (ehDono()){ const a = el("a","btn pri","+ Adicionar canal"); a.href = "#adicionar"; c.append(a); }
+    m.append(c); return;
+  }
+  if (!CANAIS){ m.append(el("div","card vazio","Buscando os números de " + EU.canais.length + " canal(is)… na primeira vez pode levar até 1 minuto.")); return; }
+  let v = 0, liq = 0, igv = 0, seg = 0, atencao = 0, temYt = false, temIg = false;
+  for (const c of CANAIS){ const n = numeros(c); if (n.views != null){ v += n.views; temYt = true; } if (n.liq != null) liq += n.liq; if (n.igViews != null){ igv += n.igViews; temIg = true; } if (n.igSeg != null) seg += n.igSeg; if (analisar(c).length) atencao++; }
+  const k = el("div","kpis");
+  const kpi = (rot, val, sub, cls) => { const d = el("div","k"); d.append(el("small","",rot), el("b","num",val)); if (sub) d.append(el("span", cls || "ok", sub)); k.append(d); };
+  if (temYt) kpi("Views no YouTube", curto(v), "soma dos canais");
+  if (temYt) kpi("Inscritos ganhos", sinal(liq), "líquido, no YouTube");
+  if (temIg) kpi("Visualizações no Instagram", curto(igv), "soma dos perfis");
+  if (temIg) kpi("Seguidores ganhos", sinal(seg), "líquido, no Instagram");
+  const kc = el("div","k"); kc.append(el("small","","Precisam de atenção"), el("b","num", atencao + (atencao === 1 ? " canal" : " canais"))); if (atencao) kc.querySelector("b").style.color = "var(--amber)"; kc.append(el("span","ok", atencao ? "veja os avisos nos cards" : "tudo em dia")); k.append(kc);
+  m.append(k);
+  const g = el("div","cards");
+  for (const c of CANAIS) g.append(cardCanal(c));
+  if (ehDono() && ag.usados < ag.limite){ const n = el("a","cc novo"); n.href = "#adicionar"; n.append(el("span","","+"), el("div","","Adicionar canal"), el("div","ok", (ag.limite - ag.usados) + " vaga(s) no plano")); g.append(n); }
+  m.append(g);
+}
+function cardCanal(c){
+  const d = el("article","cc"), cor = corDe(c.apelido);
+  const h = el("header"); const t = el("div"); t.style.minWidth = "0";
+  const pl = []; if (c.google && c.google.conectado) pl.push("YouTube" + (c.google.canal ? ": " + c.google.canal : "")); if (c.instagram && c.instagram.conectado) pl.push("Instagram" + (c.instagram.usuario ? " @" + c.instagram.usuario : ""));
+  t.append(el("b","",c.nome), el("span","plats", pl.join(" · ") || "nada conectado"));
+  h.append(avatar(c.nome, c.apelido), t); d.append(h);
+  const n = numeros(c), ns = el("div","nums");
+  const col = (rot, val, cls) => { const x = el("div","",rot); const b = el("b", cls || "", val); x.append(b); ns.append(x); };
+  if (n.views != null){
+    col("Views 28d", curto(n.views));
+    col("Inscritos", n.inscritos != null ? curto(n.inscritos) : "—");
+    col(n.var_ != null ? "Variação" : "Ganhos", n.var_ != null ? (n.var_ > 0 ? "+" : "") + String(n.var_).replace(".", ",") + "%" : sinal(n.liq), n.var_ != null && n.var_ < 0 ? "dn" : "");
+  } else if (n.seguidores != null){
+    col("Seguidores", curto(n.seguidores)); col("Ganhos 28d", sinal(n.igSeg), n.igSeg < 0 ? "dn" : ""); col("Visualiz.", curto(n.igViews));
+  }
+  if (ns.children.length) d.append(ns);
+  if (n.views != null && n.seguidores != null){ const x = el("div","plats", "Instagram: " + curto(n.seguidores) + " seguidores, " + sinal(n.igSeg) + " em 28 dias"); d.append(x); }
+  const pts = (c.yt && c.yt.diario && c.yt.diario.length > 1) ? c.yt.diario : (c.ig && c.ig.diario) || [];
+  if (pts.length > 1) d.append(spark(pts, cor));
+  const al = analisar(c);
+  if (al.length) for (const [txt, cls] of al.slice(0,3)) d.append(el("span","aviso " + cls, txt));
+  else d.append(el("span","ok","Tudo em dia"));
+  const ac = el("div","acoes");
+  const ab = el("a","btn sm pri","Abrir painel"); ab.href = "/entrar/" + c.apelido; ac.append(ab);
+  if (podeEditar() && c.google && !c.google.conectado && !c.fora){ const y = el("a","btn sm yt","Conectar YouTube"); y.href = "/entrar/" + c.apelido + "?ir=yt"; ac.append(y); }
+  if (podeEditar() && c.instagram && !c.instagram.conectado && !c.fora){ const y = el("a","btn sm ig","Conectar Instagram"); y.href = "/entrar/" + c.apelido + "?ir=ig"; ac.append(y); }
+  const rl = el("a","btn sm","Relatório"); rl.href = "/relatorio/" + c.apelido; ac.append(rl);
+  d.append(ac);
+  return d;
+}
+
+// ---------- adicionar canal ----------
+function renderAdicionar(m){
+  const ag = EU.agencia;
+  m.append(topo("Adicionar canal", ag.usados + " de " + ag.limite + " canais usados"));
+  const c = el("div","card"); c.style.maxWidth = "640px";
+  if (!ag.pode_criar){ c.append(el("p","","Criar canal pelo site ainda não está ligado para esta agência. Fale com o suporte" + (ag.contato ? ": " + ag.contato : ".") )); m.append(c); return; }
+  if (ag.usados >= ag.limite){ c.append(el("h2","","Plano cheio"), el("p","muted","Você já usa todos os " + ag.limite + " canais do plano. Para aumentar, fale com o suporte" + (ag.contato ? ": " + ag.contato : ".") )); m.append(c); return; }
+  c.innerHTML = '<h2>Novo canal</h2><p class="muted">Dê um nome (o do cliente ou da marca). O endereço do painel é criado sozinho. Depois é só conectar o YouTube e/ou o Instagram com a conta dona do canal. Leva cerca de 1 minuto.</p>';
+  const f = el("form"); f.style.display = "flex"; f.style.flexDirection = "column"; f.style.gap = "12px";
+  const l = el("label","f"); l.append(el("span","","Nome do canal")); const i = el("input"); i.maxLength = 60; i.required = true; i.placeholder = "Ex.: Pet Shop Amigo"; l.append(i);
+  const b = el("button","btn pri","Criar canal"); b.style.alignSelf = "flex-start"; const msg = el("p","msg");
+  f.append(l, b, msg);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); b.disabled = true; msg.style.color = "var(--muted)"; msg.textContent = "Criando o painel do canal… não feche a página.";
+    try{
+      const j = await api("/api/canais", {method:"POST", json:{nome:i.value.trim()}});
+      EU = await api("/api/eu"); CANAIS = null; carregarCanais(true);
+      c.textContent = ""; c.append(el("h2","","Canal criado!"), el("p","muted","Agora conecte as contas. Use o login da conta dona do canal (ou peça ao seu cliente para fazer, mandando a ele um convite de só leitura)."));
+      const r = el("div","row");
+      const y = el("a","btn yt","Conectar YouTube"); y.href = "/entrar/" + j.apelido + "?ir=yt";
+      const g = el("a","btn ig","Conectar Instagram"); g.href = "/entrar/" + j.apelido + "?ir=ig";
+      const v = el("a","btn","Voltar ao início"); v.href = "#inicio";
+      r.append(y, g, v); c.append(r); renderLado();
+    }catch(err){ msg.style.color = ""; msg.textContent = err.message; b.disabled = false; }
+  };
+  c.append(f); m.append(c); setTimeout(() => i.focus(), 30);
+}
+
+// ---------- equipe ----------
+const PAPEL = {dono:"Dono", editor:"Editor", leitura:"Só leitura"};
+async function renderEquipe(m){
+  m.append(topo("Equipe e acessos", "Quem entra no site da agência e o que cada pessoa vê"));
+  const g = el("div","grid2");
+  for (const [p, t] of [["Dono","Tudo: canais, equipe, marca. Vê e mexe em todos os canais."],["Editor","Usa o painel completo só nos canais marcados: responde, edita, agenda, envia."],["Só leitura","Vê os números dos canais marcados e não altera nada. Bom para o cliente final. Se o canal ainda não estiver conectado, consegue conectar."]]){
+    const c = el("div","card"); c.append(el("h3","",p), el("p","muted",t)); c.querySelector("p").style.margin = "4px 0 0"; g.append(c);
+  }
+  m.append(g);
+  const conv = el("div","card"); conv.append(el("h2","","Convidar pessoa"));
+  const f = el("form"); f.style.display = "grid"; f.style.gap = "12px"; f.style.marginTop = "10px";
+  const nm = el("input"); nm.maxLength = 40; nm.placeholder = "Nome (opcional)";
+  const em = el("input"); em.type = "email"; em.placeholder = "E-mail (opcional; a pessoa confirma ao aceitar)";
+  const pp = el("select"); pp.innerHTML = '<option value="editor">Editor</option><option value="leitura">Só leitura (cliente)</option>';
+  const l1 = el("div","grid2"); for (const [r, x] of [["Nome", nm], ["E-mail", em], ["Papel", pp]]){ const l = el("label","f"); l.append(el("span","",r), x); l1.append(l); }
+  const ch = chkCanais("todos");
+  const b = el("button","btn pri","Gerar link de convite"); b.style.justifySelf = "start";
+  const res = el("div");
+  f.append(l1, el("span","muted","Canais que a pessoa pode ver:"), ch.box, b, res);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); b.disabled = true; res.textContent = "";
+    try{ const j = await api("/api/membros", {method:"POST", json:{nome:nm.value, email:em.value, papel:pp.value, canais:ch.valor()}}); mostrarLink(res, j.link); f.reset(); MEMBROS = null; carregarMembros(lista); }
+    catch(err){ res.append(el("p","msg",err.message)); }
+    finally{ b.disabled = false; }
+  };
+  conv.append(f); m.append(conv);
+  const lista = el("div","card"); lista.append(el("h2","","Pessoas")); m.append(lista);
+  carregarMembros(lista);
+}
+function chkCanais(sel){
+  const box = el("div","chks");
+  const todos = el("label"); const ti = el("input"); ti.type = "checkbox"; ti.checked = sel === "todos"; todos.append(ti, document.createTextNode("Todos (inclusive os novos)")); box.append(todos);
+  const cks = EU.canais.map(c => { const l = el("label"); const i = el("input"); i.type = "checkbox"; i.value = c.apelido; i.checked = sel === "todos" || (Array.isArray(sel) && sel.includes(c.apelido)); i.disabled = ti.checked; l.append(i, document.createTextNode(c.nome)); box.append(l); return i; });
+  ti.onchange = () => cks.forEach(i => { i.disabled = ti.checked; if (ti.checked) i.checked = true; });
+  return {box, valor: () => ti.checked ? "todos" : cks.filter(i => i.checked).map(i => i.value)};
+}
+function mostrarLink(box, link){
+  box.textContent = "";
+  const w = el("div"); w.style.display = "grid"; w.style.gap = "6px";
+  const r = el("div","row"); const cp = el("button","btn sm","Copiar"); cp.type = "button";
+  cp.onclick = async () => { try{ await navigator.clipboard.writeText(link); toast("Link copiado."); }catch(e){ toast("Selecione e copie o link."); } };
+  r.append(el("strong","","Mande este link para a pessoa (vale 7 dias):"), cp);
+  w.append(r, el("div","secret",link)); box.append(w);
+}
+async function carregarMembros(box){
+  try{ const j = await api("/api/membros"); MEMBROS = j.membros; }catch(e){ box.append(el("p","msg",e.message)); return; }
+  box.querySelectorAll(":scope > :not(h2)").forEach(x => x.remove());
+  const nomeCanal = Object.fromEntries(EU.canais.map(c => [c.apelido, c.nome]));
+  const w = el("div","scroll"), t = el("table");
+  t.innerHTML = "<thead><tr><th>Pessoa</th><th>Papel</th><th>Canais</th><th>Situação</th><th></th></tr></thead>";
+  const tb = el("tbody");
+  for (const p of MEMBROS){
+    const tr = el("tr");
+    const c1 = el("td"); c1.append(el("div","",p.nome || "(sem nome)"), el("div","muted",p.email || "")); tr.append(c1);
+    const c2 = el("td"); c2.append(el("span","pill" + (p.papel === "leitura" ? " cin" : ""), PAPEL[p.papel])); tr.append(c2);
+    tr.append(el("td","", p.papel === "dono" || p.canais === "todos" ? "Todos" : (p.canais || []).map(a => nomeCanal[a] || a).join(", ") || "nenhum"));
+    const c4 = el("td"); c4.append(el("span","pill " + (p.ativo ? "" : "amb"), p.ativo ? (p.convite_pendente ? "Ativo · link novo enviado" : "Ativo") : "Convite enviado")); tr.append(c4);
+    const c5 = el("td"); const ac = el("div","row");
+    const det = el("tr"); det.hidden = true; const dt = el("td"); dt.colSpan = 5; det.append(dt);
+    if (p.id !== EU.id){
+      const lk = el("button","btn sm", p.ativo ? "Link para nova senha" : "Novo link"); lk.type = "button";
+      lk.onclick = async () => { try{ const j = await api("/api/membros/" + p.id + "/convite", {method:"POST", json:{}}); mostrarLink(dt, j.link); det.hidden = false; }catch(e){ toast(e.message); } };
+      ac.append(lk);
+      if (p.papel !== "dono"){
+        const ed = el("button","btn sm","Alterar"); ed.type = "button";
+        ed.onclick = () => {
+          dt.textContent = ""; const pp = el("select"); pp.innerHTML = '<option value="editor">Editor</option><option value="leitura">Só leitura</option>'; pp.value = p.papel;
+          const ch = chkCanais(p.canais); const sv = el("button","btn sm pri","Salvar"); sv.type = "button";
+          sv.onclick = async () => { try{ await api("/api/membros/" + p.id, {method:"POST", json:{papel:pp.value, canais:ch.valor()}}); toast("Salvo."); carregarMembros(box); }catch(e){ toast(e.message); } };
+          const g = el("div"); g.style.display = "grid"; g.style.gap = "8px"; g.append(pp, ch.box, sv); dt.append(g); det.hidden = false;
+        };
+        ac.append(ed);
+      }
+      const rm = el("button","btn sm warn","Remover"); rm.type = "button";
+      rm.onclick = async () => { if (rm.dataset.arm !== "1"){ rm.dataset.arm = "1"; rm.textContent = "Remover mesmo?"; setTimeout(() => { rm.dataset.arm = ""; rm.textContent = "Remover"; }, 4000); return; }
+        try{ await api("/api/membros/" + p.id, {method:"DELETE"}); toast("Removido."); carregarMembros(box); }catch(e){ toast(e.message); } };
+      ac.append(rm);
+    } else ac.append(el("span","muted","você"));
+    c5.append(ac); tr.append(c5); tb.append(tr, det);
+  }
+  t.append(tb); w.append(t); box.append(w);
+}
+
+// ---------- marca ----------
+function renderMarcaTela(m){
+  m.append(topo("Marca da agência", "Aparece no login, no menu, nos painéis dos canais e nos relatórios"));
+  const g = el("div","grid2");
+  const c1 = el("div","card"); c1.append(el("h2","","Logo"), el("p","muted","PNG, JPG ou WEBP, até 400 KB. Quadrado fica melhor."));
+  const prev = el("div","logo"); prev.style.width = prev.style.height = "72px"; prev.style.borderRadius = "16px";
+  if (EU.marca.logo){ const i = new Image(); i.src = "/logo?v=" + Date.now(); i.alt = "Logo atual"; prev.append(i); } else prev.textContent = iniciais(EU.agencia.nome);
+  const inp = el("input"); inp.type = "file"; inp.accept = "image/png,image/jpeg,image/webp";
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return; if (f.size > 400000){ toast("Imagem grande demais (até 400 KB)."); return; }
+    try{ await api("/api/marca/logo", {method:"POST", body: await f.arrayBuffer(), tipo:"application/octet-stream"}); EU.marca.logo = true; aplicarMarca(EU.agencia.nome, EU.marca.cor, true); toast("Logo salvo."); render(); }catch(e){ toast(e.message); }
+  };
+  const r = el("div","row"); r.style.marginTop = "10px"; r.append(prev, inp);
+  c1.append(r);
+  if (EU.marca.logo){ const rm = el("button","btn sm warn","Tirar logo"); rm.type = "button"; rm.style.marginTop = "10px"; rm.onclick = async () => { try{ await api("/api/marca/logo", {method:"DELETE"}); EU.marca.logo = false; aplicarMarca(EU.agencia.nome, EU.marca.cor, false); render(); }catch(e){ toast(e.message); } }; c1.append(rm); }
+  const c2 = el("div","card"); c2.append(el("h2","","Cor"), el("p","muted","Vale para o site da agência e para os painéis dos canais quando abertos por aqui."));
+  const cs = el("div","cores"); const mapa = {verde:"#0d7a5c", azul:"#2563c9", roxo:"#7a4fc4", laranja:"#c25a12", rosa:"#c2387a", grafite:"#3f4a55"};
+  for (const [n, hex] of Object.entries(mapa)){
+    const b = el("button"); b.type = "button"; b.style.background = hex; b.title = n; b.setAttribute("aria-label", n); b.setAttribute("aria-pressed", String((EU.marca.cor || "verde") === n));
+    b.onclick = async () => { try{ await api("/api/marca", {method:"POST", json:{cor:n}}); EU.marca.cor = n; aplicarMarca(EU.agencia.nome, n, EU.marca.logo); render(); }catch(e){ toast(e.message); } };
+    cs.append(b);
+  }
+  c2.append(cs);
+  g.append(c1, c2); m.append(g);
+  m.append(el("p","muted","O nome da agência e o endereço próprio (ex.: painel.suaagencia.com.br) são trocados pelo suporte."));
+}
+
+// ---------- conta ----------
+function renderConta(m){
+  m.append(topo("Minha conta", (EU.nome || "") + " · " + EU.email));
+  const c = el("div","card"); c.style.maxWidth = "480px"; c.append(el("h2","","Trocar senha"));
+  const f = el("form"); f.style.display = "grid"; f.style.gap = "10px"; f.style.marginTop = "10px";
+  const a = el("input"); a.type = "password"; a.autocomplete = "current-password"; a.required = true;
+  const n = el("input"); n.type = "password"; n.autocomplete = "new-password"; n.minLength = 8; n.required = true;
+  for (const [r, x] of [["Senha atual", a], ["Senha nova (8 ou mais)", n]]){ const l = el("label","f"); l.append(el("span","",r), x); f.append(l); }
+  const b = el("button","btn pri","Salvar"); b.style.justifySelf = "start"; const msg = el("p","msg"); f.append(b, msg);
+  f.onsubmit = async (e) => { e.preventDefault(); try{ await api("/api/senha", {method:"POST", json:{atual:a.value, nova:n.value}}); f.reset(); msg.textContent = ""; toast("Senha trocada. Outros aparelhos vão precisar entrar de novo."); }catch(err){ msg.textContent = err.message; } };
+  c.append(f); m.append(c);
+}
+
+// ---------- relatórios ----------
+function mesPassado(){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0,7); }
+function limitesMes(ym){ const [y, mm] = ym.split("-").map(Number); const fim = new Date(y, mm, 0); const hoje = new Date(); const f = fim > hoje ? new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 1) : fim;
+  const p = (d) => d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); return [ym + "-01", p(f)]; }
+function nomeMes(ym){ const [y, m] = ym.split("-").map(Number); return new Date(y, m-1, 1).toLocaleDateString("pt-BR", {month:"long", year:"numeric"}); }
+function renderRelatorios(m){
+  m.append(topo("Relatórios do mês", "Um PDF por canal, com a marca da agência"));
+  const c = el("div","card");
+  const sel = el("input"); sel.type = "month"; sel.value = mesPassado(); sel.max = new Date().toISOString().slice(0,7); sel.style.maxWidth = "220px";
+  const l = el("label","f"); l.append(el("span","","Mês"), sel); c.append(l);
+  const t = el("table"); t.style.marginTop = "12px"; const tb = el("tbody");
+  for (const k of EU.canais){ const tr = el("tr"); const a = el("td"); a.append(avatar(k.nome, k.apelido), document.createTextNode(" " + k.nome)); const b = el("td","n"); const lk = el("a","btn sm","Abrir relatório"); lk.href = "/relatorio/" + k.apelido; b.append(lk); tr.append(a, b); tb.append(tr); }
+  const upd = () => tb.querySelectorAll("a").forEach((a, i) => { a.href = "/relatorio/" + EU.canais[i].apelido + "?mes=" + sel.value; }); sel.onchange = upd; upd();
+  t.append(tb); c.append(t); m.append(c);
+}
+async function renderRelatorio(m){
+  const ap = location.pathname.split("/")[2] || "";
+  const qs = new URLSearchParams(location.search); let ym = qs.get("mes"); if (!/^\d{4}-\d{2}$/.test(ym || "")) ym = mesPassado();
+  const canal = EU.canais.find(c => c.apelido === ap);
+  if (!canal){ m.append(topo("Relatório"), el("div","card vazio","Canal não encontrado.")); return; }
+  const bar = el("div","row nao-imprime");
+  const v = el("a","btn","← Voltar"); v.href = "/#relatorios";
+  const sel = el("input"); sel.type = "month"; sel.value = ym; sel.max = new Date().toISOString().slice(0,7); sel.style.width = "auto";
+  sel.onchange = () => { if (sel.value){ history.replaceState(null, "", "/relatorio/" + ap + "?mes=" + sel.value); render(); } };
+  const pdf = el("button","btn pri","Salvar PDF"); pdf.type = "button"; pdf.onclick = () => window.print();
+  bar.append(v, sel, pdf); m.append(bar);
+  const folha = el("div","folha"); m.append(folha);
+  folha.append(el("p","muted","Montando o relatório de " + nomeMes(ym) + "…"));
+  const [ini, fim] = limitesMes(ym);
+  let r; try{ r = await api("/api/canais/" + ap + "/relatorio?inicio=" + ini + "&fim=" + fim); }catch(e){ folha.textContent = ""; folha.append(el("p","msg",e.message)); return; }
+  if (location.pathname.split("/")[2] !== ap) return;
+  folha.textContent = "";
+  document.title = "Relatório " + canal.nome + " - " + nomeMes(ym);
+  const cab = el("div","folha-cab"); const esq = el("div"); esq.append(el("div","muted","Relatório de " + nomeMes(ym)), el("h1","",canal.nome), el("div","muted", "De " + ini.split("-").reverse().join("/") + " a " + fim.split("-").reverse().join("/")));
+  const dir = el("div","row"); const lg = el("div","logo"); if (EU.marca.logo){ const i = new Image(); i.src = "/logo"; i.alt = ""; lg.append(i); } else lg.textContent = iniciais(EU.agencia.nome);
+  const nm = el("div"); nm.style.textAlign = "right"; nm.append(el("strong","",EU.agencia.nome)); dir.append(nm, lg);
+  cab.append(esq, dir); folha.append(cab);
+  const kp = (lista) => { const k = el("div","kpis"); for (const [rot, val, sub, cls] of lista){ const d = el("div","k"); d.append(el("small","",rot), el("b","num",val)); if (sub) d.append(el("span", cls || "ok", sub)); k.append(d); } return k; };
+  const pct = (x) => x == null ? "" : (x > 0 ? "+" : "") + String(x).replace(".", ",") + "% vs. período anterior";
+  if (r.yt && r.yt.comparar){
+    const a = r.yt.comparar.atual, vp = r.yt.comparar.variacao_pct || {};
+    const s = el("section"); s.style.display = "grid"; s.style.gap = "12px";
+    s.append(el("h2","","YouTube" + (r.yt.resumo ? " · " + r.yt.resumo.canal : "")));
+    s.append(kp([["Views", curto(a.views), pct(vp.views), vp.views < 0 ? "dn" : "up"], ["Horas assistidas", curto(a.minutos / 60), pct(vp.minutos), vp.minutos < 0 ? "dn" : "up"],
+                 ["Inscritos ganhos", sinal(a.inscritos_liquidos), pct(vp.inscritos_liquidos), vp.inscritos_liquidos < 0 ? "dn" : "up"], ["Inscritos no total", r.yt.resumo ? curto(r.yt.resumo.inscritos) : "—", "hoje"]]));
+    if (r.yt.diario && r.yt.diario.length > 1) s.append(grafico(r.yt.diario, "Views por dia"));
+    if (r.yt.melhores && r.yt.melhores.length){
+      const t = el("table"); t.innerHTML = '<thead><tr><th>Vídeos que mais funcionaram</th><th class="n">Views</th><th class="n">% assistida</th><th class="n">Inscritos</th></tr></thead>';
+      const tb = el("tbody"); for (const x of r.yt.melhores){ const tr = el("tr"); tr.append(el("td","",x.titulo || ""), el("td","n",curto(x.views)), el("td","n", x.averageViewPercentage != null ? Math.round(x.averageViewPercentage) + "%" : "—"), el("td","n", sinal(x.subscribersGained))); tb.append(tr); }
+      t.append(tb); const w = el("div","scroll"); w.append(t); s.append(w);
+    }
+    if (r.yt.formatos && r.yt.formatos.length){
+      const t = el("table"); t.innerHTML = '<thead><tr><th>Formato</th><th class="n">Views</th><th class="n">% assistida</th><th class="n">Inscritos</th></tr></thead>';
+      const tb = el("tbody"); for (const x of r.yt.formatos){ if (!x.views) continue; const tr = el("tr"); const FMT = {shorts:"Shorts", videoOnDemand:"Vídeos longos", liveStream:"Lives", story:"Stories", UNSPECIFIED:"Outros"}; tr.append(el("td","",FMT[x.creatorContentType] || x.creatorContentType || ""), el("td","n",curto(x.views)), el("td","n", x.averageViewPercentage != null ? Math.round(x.averageViewPercentage) + "%" : "—"), el("td","n", sinal(x.subscribersGained))); tb.append(tr); }
+      if (tb.children.length){ t.append(tb); const w = el("div","scroll"); w.append(t); s.append(w); }
+    }
+    folha.append(s);
+  }
+  if (r.ig && (r.ig.totais || r.ig.seguidores != null)){
+    const tt = r.ig.totais || {}; const s = el("section"); s.style.display = "grid"; s.style.gap = "12px";
+    s.append(el("h2","","Instagram" + (r.ig.usuario ? " · @" + r.ig.usuario : "")));
+    s.append(kp([["Visualizações", curto(tt.views), ""], ["Contas alcançadas", curto(tt.reach), tt.reach != null && r.ig.diario && r.ig.diario.length > 30 ? "soma de janelas de 30 dias" : ""],
+                 ["Interações", curto(tt.total_interactions), ""], ["Seguidores ganhos", tt.seguiram != null ? sinal((tt.seguiram || 0) - (tt.deixaram_de_seguir || 0)) : "—", r.ig.seguidores != null ? curto(r.ig.seguidores) + " no total hoje" : ""],
+                 ["Posts no mês", String(r.ig.posts_no_periodo || 0), ""]]));
+    if (r.ig.diario && r.ig.diario.length > 1) s.append(grafico(r.ig.diario, "Alcance por dia"));
+    if (r.ig.melhores && r.ig.melhores.length){
+      const t = el("table"); t.innerHTML = '<thead><tr><th>Posts com mais alcance</th><th class="n">Alcance</th><th class="n">Curtidas</th><th class="n">Coment.</th></tr></thead>';
+      const tb = el("tbody"); for (const x of r.ig.melhores){ const tr = el("tr"); tr.append(el("td","", (x.tipo ? x.tipo + ": " : "") + ((x.legenda || "").slice(0, 90) || "(sem legenda)")), el("td","n",curto(x.alcance)), el("td","n",curto(x.curtidas)), el("td","n",curto(x.comentarios))); tb.append(tr); }
+      t.append(tb); const w = el("div","scroll"); w.append(t); s.append(w);
+    }
+    folha.append(s);
+  }
+  if (!r.yt && !r.ig) folha.append(el("p","muted","Este canal ainda não tem YouTube nem Instagram conectado."));
+  const er = Object.values(r.erros || {}); if (er.length) folha.append(el("p","muted","Algumas partes não vieram: " + er.slice(0,3).join(" · ")));
+  folha.append(el("p","muted","Números oficiais do YouTube Analytics e da Meta. Gerado em " + new Date().toLocaleDateString("pt-BR") + " por " + EU.agencia.nome + "."));
+}
+function grafico(pts, titulo){
+  const box = el("div"); box.append(el("div","muted",titulo));
+  const ns = "http://www.w3.org/2000/svg", W = 800, H = 180, mL = 44, mB = 22, mT = 8;
+  const s = document.createElementNS(ns,"svg"); s.setAttribute("class","fig"); s.setAttribute("viewBox", `0 0 ${W} ${H}`); s.setAttribute("preserveAspectRatio","none");
+  const v = pts.map(p => Number(p[1]) || 0), mx = Math.max(...v, 1), bw = (W - mL) / v.length;
+  let h = "";
+  for (const f of [0, .5, 1]){ const y = mT + (H - mB - mT) * (1 - f); h += `<line x1="${mL}" x2="${W}" y1="${y}" y2="${y}" stroke="#e3e8e5"/><text x="${mL - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="#5b6b64">${curto(mx * f)}</text>`; }
+  v.forEach((x, i) => { const bh = (H - mB - mT) * x / mx; h += `<rect x="${mL + i * bw + bw * .15}" y="${H - mB - bh}" width="${bw * .7}" height="${bh}" fill="var(--accent)" rx="1.5"/>`; });
+  [0, Math.floor(v.length / 2), v.length - 1].forEach(i => { const d = String(pts[i][0] || ""); h += `<text x="${mL + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#5b6b64">${d.slice(8,10)}/${d.slice(5,7)}</text>`; });
+  s.innerHTML = h; box.append(s); return box;
+}
+
+// ---------- entrada ----------
+function mostrarLogin(){ $("app").hidden = true; $("convite").hidden = true; $("entrada").hidden = false; setTimeout(() => $("lgEmail").focus(), 50); }
+$("fLogin").onsubmit = async (e) => {
+  e.preventDefault(); $("lgBtn").disabled = true; $("lgMsg").textContent = "";
+  try{ await api("/api/login", {method:"POST", json:{email:$("lgEmail").value, senha:$("lgSenha").value}, login:false}); $("lgSenha").value = ""; iniciar(); }
+  catch(err){ $("lgMsg").textContent = err.message; }
+  finally{ $("lgBtn").disabled = false; }
+};
+$("sair").onclick = async () => { try{ await api("/api/sair", {method:"POST", json:{}}); }catch(e){} location.href = "/"; };
+
+async function abrirConvite(tok){
+  $("convite").hidden = false;
+  try{
+    const j = await api("/api/convite/" + tok, {login:false});
+    $("cvAg").textContent = j.agencia; $("cvPapel").textContent = "Convite: " + PAPEL[j.papel] + (j.ja_tem_senha ? " · criar senha nova" : "");
+    $("cvNome").value = j.nome || ""; $("cvEmail").value = j.email || "";
+  }catch(e){ $("fConvite").textContent = ""; $("fConvite").append(el("h1","","Convite inválido"), el("p","muted",e.message)); return; }
+  $("fConvite").onsubmit = async (e) => {
+    e.preventDefault(); $("cvBtn").disabled = true; $("cvMsg").textContent = "";
+    try{ await api("/api/convite/" + tok, {method:"POST", json:{nome:$("cvNome").value, email:$("cvEmail").value, senha:$("cvSenha").value}, login:false}); history.replaceState(null, "", "/"); $("convite").hidden = true; iniciar(); }
+    catch(err){ $("cvMsg").textContent = err.message; }
+    finally{ $("cvBtn").disabled = false; }
+  };
+}
+async function iniciar(){
+  try{ EU = await api("/api/eu"); }catch(e){ return; }
+  aplicarMarca(EU.agencia.nome, EU.marca.cor, EU.marca.logo);
+  $("entrada").hidden = true; $("app").hidden = false;
+  render(); carregarCanais(false);
+}
+api("/api/publico", {login:false}).then(p => aplicarMarca(p.nome, p.cor, p.logo), () => {});
+const cv = location.pathname.match(/^\/convite\/([A-Za-z0-9_-]{20,64})$/);
+if (cv) abrirConvite(cv[1]); else iniciar();
+})();
+</script>
+</body>
+</html>

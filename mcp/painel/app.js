@@ -2073,8 +2073,32 @@ $("contaMenu").addEventListener("click", (e) => { if (e.target.closest("button")
 document.addEventListener("click", (e) => { if (!$("contaMenu").hidden && !e.target.closest(".conta")) fecharConta(); });
 document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (!$("contaMenu").hidden){ fecharConta(); $("avatarBtn").focus(); } if ($("side").classList.contains("aberto")){ fecharMenu(); $("menuBtn").focus(); } });
 $("suporteBtn").onclick = () => irPara("suporte");
+// ---------- plano Agência: quem entrou pelo site da agência vê os outros canais e volta para lá ----------
+function renderAgencia(ag){
+  const box = $("agBloco"); box.textContent = ""; box.hidden = !ag;
+  if (!ag) return;
+  const cores = ["#0d7a5c","#2563c9","#c25a12","#c2387a","#7a4fc4","#3f4a55","#b86e00","#1f8a9e"];
+  const corDe = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return cores[h % cores.length]; };
+  const ini = (n) => { const p = (n || "?").split(/\s+/).filter(w => w.length > 2); return ((p[0] || n || "?")[0] + (p[1] ? p[1][0] : "")).toUpperCase(); };
+  if (ag.u){ const v = el("a","ag-volta","← " + (ag.n || "Agência")); v.href = ag.u; v.title = "Voltar para todos os canais"; box.appendChild(v); }
+  if (ag.c && ag.c.length > 1 && ag.u){
+    box.appendChild(el("div","ag-rot","Canais"));
+    const l = el("div","ag-lista");
+    for (const [ap, nome] of ag.c){
+      const a = el("a","ag-canal"); a.href = ag.u + "entrar/" + encodeURIComponent(ap);
+      if (ap === ag.a) a.setAttribute("aria-current","page");
+      const av = el("span","ag-av", ini(nome)); av.style.background = corDe(ap);
+      a.append(av, document.createTextNode(nome)); l.appendChild(a);
+    }
+    box.appendChild(l);
+  }
+  if (ag.so_leitura) box.appendChild(el("span","chip neutral","Só leitura"));
+  // marca da agência: cor (se a pessoa não escolheu outra em Aparência) e logo
+  if (ag.cor && !store.get("bc.cor","")){ if (ag.cor === "verde") delete document.documentElement.dataset.cor; else document.documentElement.dataset.cor = ag.cor; }
+  if (ag.logo && ag.u){ document.querySelectorAll(".marca-ico").forEach(b => { b.textContent = ""; const i = new Image(); i.alt = ""; i.src = ag.u + "logo"; i.onerror = () => { b.textContent = "C"; }; b.appendChild(i); }); }
+}
 function start(me){
-  euInfo = me; marcarWho(); renderGoogle(); renderTeste(); marcaPlataforma(); loadSuporte();
+  euInfo = me; marcarWho(); renderGoogle(); renderTeste(); marcaPlataforma(); loadSuporte(); renderAgencia(me.agencia);
   aplicarMarca(me.painel, me.google && me.google.canal); podeComentar = !!me.comentarios;
   if (me.teste && me.teste.acabou) return;  // teste terminou: não busca dados
   if (started){ loadAll(false); return; }
@@ -2598,6 +2622,7 @@ function renderSuporte(){
 setInterval(() => { if (euInfo && document.visibilityState === "visible") loadSuporte(); }, 120000);
 buildCtas();
 render();
+if (new URLSearchParams(location.search).get("agencia") === "expirou"){ history.replaceState(null, "", "/"); setTimeout(() => toast("O link da agência expirou. Volte ao site da agência e clique no canal de novo.", 7000), 300); }
 api("/api/eu").then(start, () => showLogin());
 
 })();

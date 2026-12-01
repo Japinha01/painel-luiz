@@ -114,6 +114,26 @@ a{color:var(--accent)}
   </section>
 
   <section class="card">
+    <h2>Nova agência</h2>
+    <p class="muted" style="margin:4px 0 12px">Plano Agência: um login para vários canais. Cada canal continua sendo um cliente aqui embaixo. A agência ganha 30 dias de teste e você recebe o link para o dono criar e-mail e senha.</p>
+    <form id="agForm" class="row">
+      <label class="f"><span class="eyebrow">Apelido</span><input id="agApelido" placeholder="agencia-silva" pattern="[a-z0-9][a-z0-9-]{1,23}" required></label>
+      <label class="f"><span class="eyebrow">Endereço do site da agência</span><input id="agDominio" placeholder="agencia-silva.japax01.com.br" required></label>
+      <label class="f"><span class="eyebrow">Nome da agência</span><input id="agNome" placeholder="Agência Silva" maxlength="80" required></label>
+      <label class="f" style="flex:0 1 120px"><span class="eyebrow">Canais</span><input id="agLimite" type="number" min="1" max="200" value="5"></label>
+      <label class="row" style="flex:1 1 100%;gap:6px"><input type="checkbox" id="agCortesia" style="width:auto"> Cortesia: grátis e sem prazo</label>
+      <button class="btn primary" id="agBtn" style="align-self:flex-end">Criar agência</button>
+    </form>
+    <p class="msg" id="agMsg"></p>
+    <div id="agResultado" hidden></div>
+  </section>
+
+  <section>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px"><h2>Agências</h2></div>
+    <div class="clientes" id="agencias"><div class="card muted">Carregando…</div></div>
+  </section>
+
+  <section class="card">
     <div class="row" style="justify-content:space-between"><h2>Suporte</h2><span class="muted" id="tkNota"></span></div>
     <div id="tickets" style="margin-top:8px"><p class="muted">Carregando…</p></div>
   </section>
@@ -309,10 +329,73 @@ function renderRegistro(itens){
   }
 }
 
+let agencias = [];
+function linkBox(box, titulo, link){
+  box.textContent = "";
+  const w = el("div"); w.style.marginTop = "8px";
+  const r = el("div","row"); r.style.justifyContent = "space-between";
+  r.append(el("span","eyebrow",titulo), botao("Copiar", "", async () => { try{ await navigator.clipboard.writeText(link); toast("Copiado."); }catch(e){ toast("Não deu para copiar."); } }));
+  w.append(r, el("div","secret",link)); box.appendChild(w); box.hidden = false;
+}
+async function acaoAg(ag, nome, json){
+  try{ const j = await api("/api/agencias/" + ag + "/" + nome, {method:"POST", json: json || {}}); toast(j.msg || "Feito."); await carregar(); return j; }
+  catch(e){ toast(e.message); }
+}
+function renderAgencias(){
+  const box = $("agencias"); box.textContent = "";
+  if (!agencias.length){ box.appendChild(el("div","card muted","Nenhuma agência ainda.")); return; }
+  const deAg = new Set(agencias.flatMap(a => a.canais.map(c => c.apelido)));
+  for (const a of agencias){
+    const k = el("article","card cli");
+    const h = el("div","row"); h.style.justifyContent = "space-between";
+    const tit = el("div"); tit.append(el("h3","",a.nome || a.apelido), el("div","muted",a.apelido));
+    let st = ["Pagante",""]; if (a.cortesia) st = ["Cortesia",""]; else if (a.teste_ate){ const d = diasAte(a.teste_ate); st = d <= 0 ? ["Teste acabou","bad"] : ["Teste: " + d + " dias","amber"]; }
+    h.append(tit, el("span","chip " + st[1], st[0])); k.appendChild(h);
+    const dl = el("dl"); const add = (t, v) => { dl.append(el("dt","",t)); const dd = el("dd"); if (v instanceof Node) dd.appendChild(v); else dd.textContent = v; dl.append(dd); };
+    const ln = el("a","",a.dominio); ln.href = "https://" + a.dominio + "/"; ln.target = "_blank"; ln.rel = "noopener"; add("Site", ln);
+    add("Canais", a.canais.length + " de " + a.limite + (a.canais.length ? ": " + a.canais.map(c => c.nome || c.apelido).join(", ") : ""));
+    add("Dono", a.dono_ativo ? (a.dono || "ativo") : "ainda não aceitou o convite");
+    add("Pessoas", String(a.pessoas)); add("Canais novos em", "<apelido>." + (a.dominio_canais || "—"));
+    k.appendChild(dl);
+    const ac = el("div","row");
+    const sel = document.createElement("select"); sel.style.cssText = "border:1px solid var(--line);border-radius:999px;padding:5px 10px;background:var(--bg);color:var(--ink);font:inherit;max-width:180px";
+    sel.append(new Option("Pôr cliente…", ""));
+    for (const c of (dados ? dados.clientes : [])) if (!deAg.has(c.apelido)) sel.append(new Option(c.nome ? c.nome + " (" + c.apelido + ")" : c.apelido, c.apelido));
+    ac.append(sel, botao("Pôr na agência", "", () => { if (sel.value) acaoAg(a.apelido, "ligar", {cliente: sel.value}); }));
+    if (a.canais.length){
+      const s2 = document.createElement("select"); s2.style.cssText = sel.style.cssText; s2.append(new Option("Tirar canal…", ""));
+      for (const c of a.canais) s2.append(new Option(c.nome || c.apelido, c.apelido));
+      ac.append(s2, botao("Tirar", "warn", () => { if (s2.value) acaoAg(a.apelido, "desligar", {cliente: s2.value}); }));
+    }
+    k.appendChild(ac);
+    const ac2 = el("div","row");
+    const lim = el("input","mini"); lim.type = "number"; lim.min = 1; lim.max = 200; lim.value = a.limite; lim.setAttribute("aria-label","Limite de canais");
+    ac2.append(lim, botao("Mudar limite", "", () => acaoAg(a.apelido, "limite", {limite: Number(lim.value) || 5})));
+    const dias = el("input","mini"); dias.type = "number"; dias.min = 1; dias.max = 365; dias.value = 30; dias.setAttribute("aria-label","Dias de teste");
+    ac2.append(dias, botao("Dar dias", "", () => acaoAg(a.apelido, "plano", {tipo:"teste", dias: Number(dias.value) || 30})));
+    if (a.teste_ate || a.cortesia) ac2.append(botao("Pagou: liberar", "primary", () => acaoAg(a.apelido, "plano", {tipo:"liberar"})));
+    if (!a.cortesia) ac2.append(botao("Cortesia", "", () => acaoAg(a.apelido, "plano", {tipo:"cortesia"})));
+    const info = el("div"); info.hidden = true;
+    ac2.append(botao("Link do dono", "", async () => { const j = await acaoAg(a.apelido, "convite"); if (j && j.link){ setTimeout(() => { const b = document.querySelector('[data-ag="' + a.apelido + '"]'); if (b) linkBox(b, "Link para o dono criar/trocar a senha (7 dias)", j.link); }, 50); } }));
+    info.dataset.ag = a.apelido;
+    k.append(ac2, info); box.appendChild(k);
+  }
+}
+$("agApelido").addEventListener("input", () => { const ap = $("agApelido").value.trim().toLowerCase(); if (!$("agDominio").dataset.mexeu) $("agDominio").value = ap ? ap + "." + store.get("adm.base", "japax01.com.br") : ""; });
+$("agDominio").addEventListener("input", () => { $("agDominio").dataset.mexeu = "1"; });
+$("agForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const json = {apelido:$("agApelido").value.trim().toLowerCase(), dominio:$("agDominio").value.trim().toLowerCase(), nome:$("agNome").value.trim(), limite:Number($("agLimite").value) || 5, cortesia:$("agCortesia").checked};
+  $("agBtn").disabled = true; $("agMsg").textContent = "Criando… pode levar até 1 minuto."; $("agResultado").hidden = true;
+  try{ const j = await api("/api/agencias", {method:"POST", json}); $("agMsg").textContent = "Agência criada! Mande o link abaixo para o dono."; linkBox($("agResultado"), "Link do dono (14 dias)", j.link); $("agForm").reset(); delete $("agDominio").dataset.mexeu; carregar(); }
+  catch(err){ $("agMsg").textContent = err.message; }
+  finally{ $("agBtn").disabled = false; }
+};
+
 async function carregar(){
   try{
-    const [c, o, r, tk] = await Promise.all([api("/api/clientes"), api("/api/opinioes"), api("/api/registro"), api("/api/tickets").catch(() => ({itens:[]}))]);
-    dados = c; opinioes = o.itens || []; tickets = tk.itens || []; renderTickets();
+    const [c, o, r, tk, ag] = await Promise.all([api("/api/clientes"), api("/api/opinioes"), api("/api/registro"), api("/api/tickets").catch(() => ({itens:[]})), api("/api/agencias").catch(() => ({agencias:[]}))]);
+    dados = c; opinioes = o.itens || []; tickets = tk.itens || []; agencias = ag.agencias || []; renderTickets(); renderAgencias();
     $("googleBox").hidden = !!c.google_web;
     renderTiles(); renderClientes(); renderOpinioes(); renderRegistro(r.itens || []);
   }catch(e){ if ($("app").hidden === false) toast(e.message); }

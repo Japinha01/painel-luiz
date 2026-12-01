@@ -24,6 +24,19 @@
 #   bash clientes.sh desfazer-migracao [apelido]                      volta o Ultra para o painel antigo (se algo der errado)
 #   (o painel ADM usa também: json, opinioes-json, tickets-json, ticket, info, google-web)
 #
+# Plano Agência (um login para vários canais; cada canal continua sendo um cliente daqui):
+#   bash clientes.sh agencia-criar <apelido> <dominio> "<Nome da agência>" [limite] [dominio-dos-canais]
+#                                                                     cria a agência (30 dias de teste) e mostra o link do dono
+#   bash clientes.sh agencia-ligar <agencia> <cliente>                põe um cliente que já existe na agência
+#   bash clientes.sh agencia-desligar <agencia> <cliente>             tira o cliente da agência (o painel dele continua)
+#   bash clientes.sh agencia-novo-canal <agencia> "<Nome do canal>"   cria um cliente novo já na agência (o site da agência usa)
+#   bash clientes.sh agencia-limite <agencia> <n>                     quantos canais a agência pode ter
+#   bash clientes.sh agencia-plano <agencia> teste <dias>|cortesia|liberar   vale para a agência e todos os canais dela
+#   bash clientes.sh agencia-dominio-canais <agencia> <dominio>       ex.: japax01.com.br (canal novo = <apelido>.japax01.com.br)
+#   bash clientes.sh agencia-convite <agencia>                        link novo para o dono entrar (esqueceu a senha)
+#   bash clientes.sh agencia-listar                                   lista as agências e os canais
+#   (o painel ADM usa também: agencia-json)
+#
 # <apelido>: letras minúsculas, números e hífen (ex.: contabil-silva). <dominio>: ex.: silva.seudominio.com.br
 # Antes do primeiro cliente: crie no Google Cloud um "ID do cliente OAuth" do tipo **Aplicativo da Web**
 # (README, seção F). O script pede o ID e a chave secreta uma vez e guarda em /opt/central/google-web.env.
@@ -162,7 +175,7 @@ ip_do_dominio() {  # pergunta direto a DNS públicos (o cache local da VPS pode 
 
 validar_apelido() {
   [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] || { echo "Apelido inválido: use 2 a 24 letras minúsculas, números ou hífen."; exit 1; }
-  case "$1" in codigo|venv|adm|adm-dados) echo "Esse apelido é reservado."; exit 1 ;; esac
+  case "$1" in codigo|venv|adm|adm-dados|agencias|site) echo "Esse apelido é reservado."; exit 1 ;; esac
 }
 
 validar_texto() {  # texto que vai para o .env: sem aspas, $, crase, barra invertida nem quebra de linha
@@ -217,6 +230,120 @@ copiar_site() {  # página de apresentação (inicio.html + imagens em apresenta
   rm -rf $BASE/site/apresentacao
   [[ -d $BASE/codigo/painel/apresentacao ]] && cp -r $BASE/codigo/painel/apresentacao $BASE/site/
   chmod -R a+rX,go-w $BASE/site
+}
+
+# ---------------------------------------------------------------- plano Agência
+AGB=$BASE/agencias
+
+validar_agencia() {
+  [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{1,23}$ ]] || { echo "Apelido da agência inválido: 2 a 24 letras minúsculas, números ou hífen."; exit 1; }
+}
+
+ag_existe() { validar_agencia "$1"; [[ -f $AGB/$1/config.json ]] || { echo "Agência '$1' não existe."; exit 1; }; }
+
+ag_py() {  # $1 agência, $2 código python que altera "c" (config) e/ou "d" (dados); argumentos extras em A
+  local ag=$1 cod=$2; shift 2
+  python3 - "$AGB/$ag" "$cod" "$@" <<'PY'
+import fcntl, json, os, pwd, sys, time, secrets, datetime as dt
+pasta, cod, A = sys.argv[1], sys.argv[2], sys.argv[3:]
+def lj(p, padrao):
+    try: return json.load(open(p, encoding="utf-8"))
+    except Exception: return padrao
+def gj(p, obj, dono):
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False, indent=1)
+    try: g = pwd.getpwnam("centralag")
+    except KeyError: g = None
+    if g and os.geteuid() == 0: os.chown(tmp, 0 if dono == "root" else g.pw_uid, g.pw_gid)
+    os.chmod(tmp, 0o640 if dono == "root" else 0o660)
+    os.replace(tmp, p)
+os.makedirs(pasta, exist_ok=True)
+with open(os.path.join(pasta, ".trava"), "a") as tv:
+    fcntl.flock(tv, fcntl.LOCK_EX)
+    pc, pd = os.path.join(pasta, "config.json"), os.path.join(pasta, "dados.json")
+    c, d = lj(pc, {}), lj(pd, {"membros": [], "marca": {}})
+    c0, d0 = json.dumps(c, sort_keys=True), json.dumps(d, sort_keys=True)
+    exec(cod)
+    if json.dumps(c, sort_keys=True) != c0: gj(pc, c, "root")
+    if json.dumps(d, sort_keys=True) != d0: gj(pd, d, "centralag")
+PY
+}
+
+env_de() { grep "^$2=" "$BASE/$1/.env" | cut -d= -f2-; }
+
+agencia_instalar() {  # serviço único que atende todas as agências (porta 8891, usuário centralag)
+  mkdir -p $BASE; chmod 711 $BASE
+  instalar_codigo_central
+  id centralag &>/dev/null || useradd --system --home $AGB --shell /usr/sbin/nologin centralag
+  mkdir -p $AGB; chown root:centralag $AGB; chmod 750 $AGB
+  echo "centralag ALL=(root) NOPASSWD: /usr/bin/bash $BASE/codigo/clientes.sh agencia-novo-canal *" > /etc/sudoers.d/central-agencia.tmp
+  chmod 440 /etc/sudoers.d/central-agencia.tmp
+  visudo -cf /etc/sudoers.d/central-agencia.tmp >/dev/null && mv /etc/sudoers.d/central-agencia.tmp /etc/sudoers.d/central-agencia
+  if [[ ! -f $BASE/agencia.env ]]; then
+    ( umask 077; printf 'AGENCIA_CHAVE=%s\nAGENCIA_PORTA=8891\nAGENCIA_BASE=%s\nAGENCIA_CLIENTES=%s\n' \
+      "$(python3 -c 'import secrets; print(secrets.token_hex(32))')" "$AGB" "$BASE/codigo/clientes.sh" > $BASE/agencia.env )
+  fi
+  chown root:centralag $BASE/agencia.env; chmod 640 $BASE/agencia.env
+  cat > /etc/systemd/system/central-agencia.service <<EOF
+[Unit]
+Description=Site das agências (plano Agência)
+After=network-online.target
+
+[Service]
+User=centralag
+WorkingDirectory=$BASE/codigo
+EnvironmentFile=$BASE/agencia.env
+ExecStart=/usr/bin/python3 $BASE/codigo/agencia_servidor.py
+Restart=always
+RestartSec=5
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now central-agencia >/dev/null; systemctl restart central-agencia
+}
+
+nginx_agencia() {  # $1 apelido da agência, $2 domínio
+  cat > /etc/nginx/sites-available/central-ag-$1 <<EOF
+server {
+    listen 80;
+    server_name $2;
+    location / {
+        client_max_body_size 1m;
+        proxy_pass http://127.0.0.1:8891;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_read_timeout 900s;
+    }
+}
+EOF
+  ln -sf /etc/nginx/sites-available/central-ag-$1 /etc/nginx/sites-enabled/central-ag-$1
+  nginx -t -q; systemctl reload nginx
+  if [[ -d /etc/letsencrypt/live/$2 ]]; then certbot --nginx --cert-name "$2" -d "$2" --keep-until-expiring --agree-tos -n --redirect -q --register-unsafely-without-email
+  else certbot --nginx -d "$2" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
+}
+
+agencia_de_cliente() {  # imprime a agência de um cliente (vazio se nenhuma)
+  local c
+  for c in $AGB/*/config.json; do
+    [[ -f $c ]] || continue
+    if python3 -c 'import json,sys; sys.exit(0 if sys.argv[2] in json.load(open(sys.argv[1])).get("canais",{}) else 1)' "$c" "$1"; then
+      basename "$(dirname "$c")"
+    fi
+  done
+  return 0
+}
+
+aplicar_plano_canal() {  # $1 agência, $2 cliente: copia o teste/cortesia da agência para o canal
+  local cfg=$AGB/$1/config.json e=$BASE/$2/.env cort ate
+  cort=$(python3 -c 'import json,sys; print("1" if json.load(open(sys.argv[1])).get("cortesia") else "")' "$cfg")
+  ate=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("teste_ate") or "")' "$cfg")
+  if [[ -n "$cort" ]]; then def_env "$e" PAINEL_TESTE_ATE ""; def_env "$e" PAINEL_CORTESIA 1
+  elif [[ -n "$ate" ]]; then def_env "$e" PAINEL_CORTESIA ""; def_env "$e" PAINEL_TESTE_ATE "$ate"
+  else def_env "$e" PAINEL_CORTESIA ""; def_env "$e" PAINEL_TESTE_ATE ""; fi
 }
 
 ligar() { systemctl enable --now "central-mcp@$1" "central-painel@$1" >/dev/null; systemctl restart "central-mcp@$1" "central-painel@$1"; }
@@ -715,6 +842,160 @@ desfazer-migracao)
   mv "$BASE/$AP" "$BASE/.desfeito-$AP-$(date +%Y%m%d%H%M)"
   echo "Ultra de volta no painel antigo (https://$DOM/). A cópia do cliente ficou em $BASE/.desfeito-$AP-*."
   ;;
+agencia-instalar)
+  agencia_instalar; echo "Serviço das agências no ar (porta 8891)."
+  ;;
+agencia-criar)
+  AG=${2:-}; DOM=${3:-}; NOME=${4:-}; LIM=${5:-5}; DCAN=${6:-}
+  validar_agencia "$AG"
+  [[ "$DOM" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ && -n "$NOME" ]] || { echo "Uso: bash clientes.sh agencia-criar <apelido> <dominio> \"<Nome da agência>\" [limite] [dominio-dos-canais]"; exit 1; }
+  validar_texto "$NOME"
+  [[ "$LIM" =~ ^[0-9]{1,3}$ && $LIM -ge 1 ]] || { echo "Limite de canais inválido."; exit 1; }
+  [[ -n "$DCAN" ]] || DCAN=${DOM#*.}
+  [[ "$DCAN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Domínio dos canais inválido."; exit 1; }
+  [[ ! -f $AGB/$AG/config.json ]] || { echo "Já existe uma agência '$AG'."; exit 1; }
+  IP_VPS=$(curl -s4 https://api.ipify.org || true)
+  IP_DNS=$(ip_do_dominio "$DOM")
+  if [[ -n "$IP_VPS" && "$IP_DNS" != "$IP_VPS" ]]; then
+    echo "O domínio $DOM aponta para '${IP_DNS:-nada}', mas a VPS é $IP_VPS. Crie o registro DNS tipo A e rode de novo."; exit 1
+  fi
+  agencia_instalar
+  mkdir -p "$AGB/$AG"; chown root:centralag "$AGB/$AG"; chmod 2770 "$AGB/$AG"
+  ATE=$(TZ=America/Sao_Paulo date -d "+$(( ${DIAS_TESTE:-30} - 1 )) days" +%F)
+  CONT=$(cat $BASE/contato-padrao 2>/dev/null || true)
+  TOK=$(ag_py "$AG" '
+c.update(apelido=A[0], dominio=A[1], nome=A[2], limite=int(A[3]), dominio_canais=A[4], teste_ate=A[5], contato=A[6], canais={}, criado_em=dt.date.today().isoformat())
+tok = secrets.token_urlsafe(24)
+d["membros"] = [{"id": secrets.token_hex(8), "nome": "", "email": "", "papel": "dono", "canais": "todos", "v": 0,
+                 "criado_em": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "convite": tok, "convite_ate": int(time.time()) + 14 * 86400}]
+d.setdefault("marca", {})
+print(tok)
+' "$AG" "$DOM" "$NOME" "$LIM" "$DCAN" "$ATE" "$CONT")
+  chown root:centralag "$AGB/$AG/.trava"; chmod 660 "$AGB/$AG/.trava"
+  nginx_agencia "$AG" "$DOM"
+  echo
+  echo "================================================================"
+  echo " Agência '$AG' criada (teste grátis até $ATE, até $LIM canais)."
+  echo " Site da agência: https://$DOM/"
+  echo " Link do dono (vale 14 dias; ele cria e-mail e senha):"
+  echo "   https://$DOM/convite/$TOK"
+  echo " Canais novos criados pelo site: <apelido>.$DCAN"
+  echo " Pôr um cliente que já existe: bash clientes.sh agencia-ligar $AG <cliente>"
+  echo "================================================================"
+  ;;
+agencia-ligar)
+  AG=${2:-}; AP=${3:-}
+  ag_existe "$AG"; validar_apelido "$AP"; [[ -f $BASE/$AP/.env ]] || { echo "Cliente '$AP' não existe."; exit 1; }
+  OUTRA=$(agencia_de_cliente "$AP")
+  [[ -z "$OUTRA" || "$OUTRA" == "$AG" ]] || { echo "O cliente '$AP' já está na agência '$OUTRA'. Tire de lá antes: bash clientes.sh agencia-desligar $OUTRA $AP"; exit 1; }
+  CH=$(env_de "$AP" PAINEL_AGENCIA_CHAVE)
+  [[ -n "$CH" ]] || CH=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+  def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE "$CH"
+  ag_py "$AG" 'c.setdefault("canais", {})[A[0]] = {"porta": int(A[1]), "chave": A[2], "dominio": A[3], "nome": A[4]}' \
+    "$AP" "$(env_de "$AP" PAINEL_PORTA)" "$CH" "$(env_de "$AP" MCP_HOST_PUBLICO)" "$(env_de "$AP" PAINEL_NOME)"
+  systemctl restart "central-painel@$AP" 2>/dev/null || true
+  echo "Cliente '$AP' agora aparece na agência '$AG'."
+  ;;
+agencia-desligar)
+  AG=${2:-}; AP=${3:-}
+  ag_existe "$AG"; validar_apelido "$AP"
+  ag_py "$AG" '
+c.get("canais", {}).pop(A[0], None)
+for m in d.get("membros", []):
+    if isinstance(m.get("canais"), list) and A[0] in m["canais"]: m["canais"].remove(A[0])
+' "$AP"
+  if [[ -f $BASE/$AP/.env ]]; then def_env "$BASE/$AP/.env" PAINEL_AGENCIA_CHAVE ""; systemctl restart "central-painel@$AP" 2>/dev/null || true; fi
+  echo "Cliente '$AP' saiu da agência '$AG' (o painel dele continua no ar)."
+  ;;
+agencia-novo-canal)
+  AG=${2:-}; NOME=${3:-}
+  ag_existe "$AG"
+  [[ ${#NOME} -ge 2 ]] || { echo "Diga o nome do canal."; exit 1; }
+  validar_texto "$NOME"
+  read -r LIM USADOS DCAN < <(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(int(c.get("limite") or 5), len(c.get("canais") or {}), c.get("dominio_canais") or "-")' "$AGB/$AG/config.json")
+  [[ $USADOS -lt $LIM ]] || { echo "A agência já usa os $LIM canais do plano."; exit 1; }
+  [[ "$DCAN" != "-" ]] || { echo "A agência não tem domínio para canais novos (agencia-dominio-canais)."; exit 1; }
+  BASEAP=$(python3 -c '
+import re, sys, unicodedata
+s = unicodedata.normalize("NFKD", sys.argv[1]).encode("ascii", "ignore").decode().lower()
+s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:20].strip("-")
+print(s if len(s) >= 2 else "canal")' "$NOME")
+  AP=$BASEAP; N=2
+  while [[ -d $BASE/$AP || "$AP" =~ ^(codigo|venv|adm|adm-dados|agencias|site)$ ]]; do AP="$BASEAP-$N"; N=$((N + 1)); done
+  CONT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("contato",""))' "$AGB/$AG/config.json")
+  bash "$0" criar "$AP" "$AP.$DCAN" "$NOME" "$CONT" >&2
+  aplicar_plano_canal "$AG" "$AP"
+  bash "$0" agencia-ligar "$AG" "$AP" >&2
+  systemctl restart "central-mcp@$AP" 2>/dev/null || true
+  echo "$AP"
+  ;;
+agencia-limite)
+  ag_existe "${2:-}"; [[ "${3:-}" =~ ^[0-9]{1,3}$ && $3 -ge 1 ]] || { echo "Uso: bash clientes.sh agencia-limite <agencia> <n>"; exit 1; }
+  ag_py "$2" 'c["limite"] = int(A[0])' "$3"; echo "Agência '$2' pode ter até $3 canais."
+  ;;
+agencia-dominio-canais)
+  ag_existe "${2:-}"
+  [[ "${3:-}" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || { echo "Uso: bash clientes.sh agencia-dominio-canais <agencia> <dominio>"; exit 1; }
+  ag_py "$2" 'c["dominio_canais"] = A[0]' "$3"; echo "Canais novos da agência '$2': <apelido>.$3"
+  ;;
+agencia-plano)
+  AG=${2:-}; ag_existe "$AG"
+  case "${3:-}" in
+    teste) [[ "${4:-}" =~ ^[0-9]{1,3}$ ]] || { echo "Uso: bash clientes.sh agencia-plano <agencia> teste <dias>"; exit 1; }
+           ATE=$(TZ=America/Sao_Paulo date -d "+$(( $4 - 1 )) days" +%F); ag_py "$AG" 'c["teste_ate"] = A[0]; c.pop("cortesia", None)' "$ATE"; MSG="teste até $ATE" ;;
+    cortesia) ag_py "$AG" 'c["cortesia"] = True; c.pop("teste_ate", None)'; MSG="cortesia sem prazo" ;;
+    liberar) ag_py "$AG" 'c.pop("cortesia", None); c.pop("teste_ate", None)'; MSG="pagante" ;;
+    *) echo "Uso: bash clientes.sh agencia-plano <agencia> teste <dias>|cortesia|liberar"; exit 1 ;;
+  esac
+  for AP in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1])).get("canais",{})))' "$AGB/$AG/config.json"); do
+    [[ -f $BASE/$AP/.env ]] || continue
+    aplicar_plano_canal "$AG" "$AP"
+    if systemctl is-enabled --quiet "central-painel@$AP" 2>/dev/null; then systemctl restart "central-mcp@$AP" "central-painel@$AP"; fi
+  done
+  echo "Agência '$AG' e seus canais: $MSG."
+  ;;
+agencia-convite)
+  ag_existe "${2:-}"
+  ag_py "$2" '
+dono = next((m for m in d.get("membros", []) if m.get("papel") == "dono"), None)
+if not dono:
+    dono = {"id": secrets.token_hex(8), "nome": "", "email": "", "papel": "dono", "canais": "todos", "v": 0}
+    d.setdefault("membros", []).append(dono)
+dono["convite"] = secrets.token_urlsafe(24); dono["convite_ate"] = int(time.time()) + 7 * 86400
+print("https://" + c["dominio"] + "/convite/" + dono["convite"])
+'
+  ;;
+agencia-json)
+  python3 - "$AGB" <<'PY'
+import glob, json, os, sys
+out = []
+for p in sorted(glob.glob(sys.argv[1] + "/*/config.json")):
+    try: c = json.load(open(p, encoding="utf-8"))
+    except Exception: continue
+    try: d = json.load(open(os.path.join(os.path.dirname(p), "dados.json"), encoding="utf-8"))
+    except Exception: d = {}
+    ms = d.get("membros", [])
+    out.append({"apelido": os.path.basename(os.path.dirname(p)), "nome": c.get("nome"), "dominio": c.get("dominio"), "limite": c.get("limite"),
+                "dominio_canais": c.get("dominio_canais"), "teste_ate": c.get("teste_ate"), "cortesia": bool(c.get("cortesia")),
+                "canais": [{"apelido": k, "nome": v.get("nome"), "dominio": v.get("dominio")} for k, v in (c.get("canais") or {}).items()],
+                "pessoas": len(ms), "dono_ativo": any(m.get("papel") == "dono" and m.get("hash") for m in ms),
+                "dono": next((m.get("email") for m in ms if m.get("papel") == "dono" and m.get("email")), ""), "criado_em": c.get("criado_em")})
+print(json.dumps({"agencias": out}, ensure_ascii=False))
+PY
+  ;;
+agencia-listar)
+  for c in $AGB/*/config.json; do
+    [[ -f $c ]] || continue
+    python3 - "$c" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+pl = "cortesia" if c.get("cortesia") else ("teste até " + c["teste_ate"] if c.get("teste_ate") else "pagante")
+print(f'{c.get("apelido")}  https://{c.get("dominio")}/  {len(c.get("canais") or {})}/{c.get("limite")} canais  {pl}')
+for k, v in (c.get("canais") or {}).items():
+    print(f'   - {k}  {v.get("nome")}  https://{v.get("dominio")}/')
+PY
+  done
+  ;;
 atualizar)
   [[ -d $BASE ]] || exit 0
   if [[ -f /etc/systemd/system/central-adm.service ]]; then
@@ -724,6 +1005,9 @@ atualizar)
   if [[ -d $BASE/site ]]; then
     instalar_codigo_central
     copiar_site
+  fi
+  if [[ -f /etc/systemd/system/central-agencia.service ]]; then
+    agencia_instalar
   fi
   garantir_venv
   garantir_unidades
@@ -741,6 +1025,6 @@ atualizar)
   done
   ;;
 *)
-  sed -n 2,23p "$0"; exit 1
+  sed -n 2,38p "$0"; exit 1
   ;;
 esac

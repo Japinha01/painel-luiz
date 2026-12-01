@@ -229,6 +229,61 @@ class Adm(BaseHTTPRequestHandler):
             saida = script("google-web", str(d.get("id", "")).strip(), str(d.get("segredo", "")).strip())
             registrar("configurou o Google", "", ip)
             return self.responder(200, {"ok": True, "msg": saida})
+        if p == ["agencias"] and metodo == "GET":
+            return self.responder(200, script_json("agencia-json"))
+        if p == ["agencias"] and metodo == "POST":
+            d = self.corpo()
+            ag, dom = str(d.get("apelido", "")).strip(), str(d.get("dominio", "")).strip().lower()
+            nome, dcan = str(d.get("nome", "")).strip(), str(d.get("dominio_canais", "")).strip().lower()
+            lim = d.get("limite", 5)
+            if not RE_AP.match(ag):
+                raise Erro(400, "Apelido: 2 a 24 letras minúsculas, números ou hífen.")
+            if not RE_DOM.match(dom) or (dcan and not RE_DOM.match(dcan)):
+                raise Erro(400, "Domínio inválido.")
+            if not nome or not RE_TXT.match(nome):
+                raise Erro(400, "Nome: até 80 letras, sem aspas, $, crase ou barra invertida.")
+            if not isinstance(lim, int) or not 1 <= lim <= 200:
+                raise Erro(400, "Limite: de 1 a 200 canais.")
+            saida = script("agencia-criar", ag, dom, nome, str(lim), *([dcan] if dcan else []), timeout=600)
+            registrar("criou agência", f"{ag} ({dom})", ip)
+            if d.get("cortesia") is True:
+                script("agencia-plano", ag, "cortesia")
+            link = next((l.strip() for l in saida.splitlines() if "/convite/" in l), "")
+            return self.responder(200, {"ok": True, "link": link})
+        if len(p) == 3 and p[0] == "agencias" and RE_AP.match(p[1]) and metodo == "POST":
+            ag, acao = p[1], p[2]
+            d = self.corpo()
+            if acao in ("ligar", "desligar"):
+                ap = str(d.get("cliente", ""))
+                if not RE_AP.match(ap):
+                    raise Erro(400, "Escolha o cliente.")
+                saida = script("agencia-" + acao, ag, ap)
+                acao = f"{acao} {ap}"
+            elif acao == "limite":
+                n = d.get("limite")
+                if not isinstance(n, int) or not 1 <= n <= 200:
+                    raise Erro(400, "Limite: de 1 a 200 canais.")
+                saida = script("agencia-limite", ag, str(n))
+            elif acao == "plano":
+                tipo = d.get("tipo")
+                if tipo == "teste":
+                    dias = d.get("dias")
+                    if not isinstance(dias, int) or not 1 <= dias <= 365:
+                        raise Erro(400, "Dias: de 1 a 365.")
+                    saida = script("agencia-plano", ag, "teste", str(dias))
+                elif tipo in ("cortesia", "liberar"):
+                    saida = script("agencia-plano", ag, tipo)
+                else:
+                    raise Erro(400, "Plano inválido.")
+                acao = f"plano {tipo}"
+            elif acao == "convite":
+                saida = script("agencia-convite", ag)
+                registrar("link do dono da agência", ag, ip)
+                return self.responder(200, {"ok": True, "link": saida.splitlines()[-1] if saida else ""})
+            else:
+                raise Erro(404, "Ação desconhecida.")
+            registrar("agência: " + acao, ag, ip)
+            return self.responder(200, {"ok": True, "msg": saida.splitlines()[-1] if saida else "Feito."})
         if p == ["clientes"] and metodo == "POST":
             d = self.corpo()
             ap, dom = str(d.get("apelido", "")).strip(), str(d.get("dominio", "")).strip().lower()
