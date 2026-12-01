@@ -582,24 +582,41 @@ site-instalar)  # página pública do produto (página inicial, privacidade, ter
   instalar_codigo_central
   copiar_site
   printf '%s' "$DOM" > $BASE/site-dominio
-  cat > /etc/nginx/sites-available/central-site <<EOF
+  # Só usa os domínios extras que já apontam para esta VPS (senão o Let's Encrypt recusa todos).
+  MEUS_IPS=" $(hostname -I 2>/dev/null) $(curl -4 -s --max-time 5 https://api.ipify.org 2>/dev/null || true) "
+  OK=()
+  for d in "${EXTRAS[@]}"; do
+    ipd=$(getent ahostsv4 "$d" | awk 'NR==1{print $1}' || true)
+    if [[ -n "$ipd" && "$MEUS_IPS" == *" $ipd "* ]]; then OK+=("$d")
+    else echo "AVISO: $d não aponta para esta VPS (DNS: ${ipd:-sem registro}). Crie um registro A para ele e rode de novo. Pulando."; fi
+  done
+  escrever_site_nginx() {
+    cat > /etc/nginx/sites-available/central-site <<NGX
 server {
     listen 80;
-    server_name $DOM ${EXTRAS[*]};
+    server_name $*;
     root $BASE/site;
     location = / { try_files /inicio.html =404; }
     location / { try_files \$uri =404; }
     location /api/ { return 404; }
 }
-EOF
-  ln -sf /etc/nginx/sites-available/central-site /etc/nginx/sites-enabled/central-site
-  nginx -t -q; systemctl reload nginx
-  if [[ ${#EXTRAS[@]} -eq 0 && -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
-  else
-    ARGS=(-d "$DOM"); for d in "${EXTRAS[@]}"; do ARGS+=(-d "$d"); done
-    certbot --nginx --cert-name "$DOM" "${ARGS[@]}" --expand --agree-tos -n --redirect -q --register-unsafely-without-email
+NGX
+    ln -sf /etc/nginx/sites-available/central-site /etc/nginx/sites-enabled/central-site
+    nginx -t -q; systemctl reload nginx
+  }
+  escrever_site_nginx "$DOM" "${OK[@]}"
+  if [[ ${#OK[@]} -gt 0 ]]; then
+    ARGS=(-d "$DOM"); for d in "${OK[@]}"; do ARGS+=(-d "$d"); done
+    if ! certbot --nginx --cert-name "$DOM" "${ARGS[@]}" --expand --agree-tos -n --redirect -q --register-unsafely-without-email; then
+      echo "AVISO: o certificado com os domínios extras falhou. Deixando só $DOM no ar."
+      OK=(); escrever_site_nginx "$DOM"
+    fi
   fi
-  for d in "${EXTRAS[@]}"; do echo "Também em: https://$d/"; done
+  if [[ ${#OK[@]} -eq 0 ]]; then
+    if [[ -d /etc/letsencrypt/live/$DOM ]]; then certbot install --nginx --cert-name "$DOM" -n --redirect -q
+    else certbot --nginx -d "$DOM" --agree-tos -n --redirect -q --register-unsafely-without-email; fi
+  fi
+  for d in "${OK[@]}"; do echo "Também em: https://$d/"; done
   echo "Site público no ar: https://$DOM/  (privacidade: https://$DOM/privacidade.html, termos: https://$DOM/termos.html)"
   ;;
 opinioes)
