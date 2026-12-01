@@ -269,7 +269,7 @@ with open(os.path.join(pasta, ".trava"), "a") as tv:
 PY
 }
 
-env_de() { grep "^$2=" "$BASE/$1/.env" | cut -d= -f2-; }
+env_de() { { grep "^$2=" "$BASE/$1/.env" || true; } | cut -d= -f2-; }  # vazio se a chave não existe (sem derrubar o set -e)
 
 agencia_instalar() {  # serviço único que atende todas as agências (porta 8891, usuário centralag)
   mkdir -p $BASE; chmod 711 $BASE
