@@ -402,7 +402,10 @@ def _resposta(r: dict, antes: dict) -> dict:
     br = dt.datetime.fromisoformat(quando.replace("Z", "+00:00")).astimezone(FUSO_BR).strftime("%d/%m/%Y %H:%M") if quando else None
     return {"ok": True, "video_id": r.get("id"), "titulo": sn.get("title"), "descricao": sn.get("description"), "tags": sn.get("tags", []),
             "visibilidade": st.get("privacyStatus"), "vai_ao_ar_brasilia": br, "titulo_antes": antes.get("title"),
-            "studio": f"https://studio.youtube.com/video/{r.get('id')}/edit"}
+            "studio": f"https://studio.youtube.com/video/{r.get('id')}/edit",
+            **({"idioma": sn["defaultLanguage"]} if sn.get("defaultLanguage") else {}),
+            **({"titulos_traduzidos": {k: t.get("title") for k, t in r["localizations"].items() if k != sn.get("defaultLanguage")}}
+               if r.get("localizations") else {})}
 
 
 def _data_hora(data_hora: str) -> dt.datetime:
@@ -439,6 +442,32 @@ def _tags_ok(tags: list[str]) -> list[str]:
     return tags
 
 
+_RE_IDIOMA = re.compile(r"^[a-z]{2,3}(-([A-Z]{2}|[A-Z][a-z]{3}|419))?$")
+
+
+def _idioma_ok(idioma: str) -> str:
+    """Código de idioma como o YouTube usa: en, pt-BR, es-419, zh-Hans..."""
+    base, _, resto = idioma.strip().replace("_", "-").partition("-")
+    i = base.lower() + (("-" + (resto.upper() if len(resto) == 2 else resto.title())) if resto else "")
+    if not _RE_IDIOMA.match(i):
+        raise ToolError(f"“{idioma}” não é um código de idioma. Exemplos: en, pt-BR, es-419, fr, zh-Hans.")
+    return i
+
+
+def _traducoes_ok(traducoes: dict, original: str) -> dict:
+    """{"es-419": {"titulo": "...", "descricao": "..."}} -> formato "localizations" do YouTube, com as mesmas regras do original."""
+    novo = {}
+    for idioma, t in traducoes.items():
+        i = _idioma_ok(idioma)
+        if i == original:
+            raise ToolError(f"{i} é o idioma original do vídeo: o texto dele vai em titulo e descricao, não em traducoes.")
+        try:
+            novo[i] = {"title": _titulo_ok(t.get("titulo") or ""), "description": _descricao_ok(t.get("descricao") or "")}
+        except ToolError as e:
+            raise ToolError(f"Tradução {i}: {e}") from None
+    return novo
+
+
 @mcp.tool(annotations=_ESCRITA, description=(
     "AGENDA a publicação de um vídeo do canal: ele fica privado e o YouTube o deixa público sozinho na data e hora "
     "(horário de Brasília). data_hora no formato AAAA-MM-DD HH:MM, pelo menos 15 minutos no futuro. Só funciona em vídeo "
@@ -458,12 +487,15 @@ def agendar_video(video_id: str, data_hora: str) -> dict:
 
 
 @mcp.tool(annotations=_ESCRITA, description=(
-    "EDITA título, descrição e/ou tags de um vídeo do canal. Só muda o que for passado; o resto fica igual. "
-    "tags substitui a lista inteira (lista de textos). Título até 100 caracteres, descrição até 5000, sem < ou >. "
+    "EDITA título, descrição, tags, idioma e/ou títulos traduzidos de um vídeo do canal. Só muda o que for passado; o resto "
+    "fica igual. tags substitui a lista inteira (lista de textos). Título até 100 caracteres, descrição até 5000, sem < ou >. "
+    "idioma é a língua do título e do áudio originais (en, pt-BR, es-419...). traducoes = {\"es-419\": {\"titulo\": \"...\", "
+    "\"descricao\": \"...\"}}: o YouTube mostra o texto na língua de quem assiste; só as línguas passadas mudam. "
     "Mostre ao usuário o texto final e confirme antes de chamar."))
-def editar_video(video_id: str, titulo: str | None = None, descricao: str | None = None, tags: list[str] | None = None) -> dict:
-    if titulo is None and descricao is None and tags is None:
-        raise ToolError("Diga o que mudar: titulo, descricao ou tags.")
+def editar_video(video_id: str, titulo: str | None = None, descricao: str | None = None, tags: list[str] | None = None,
+                 idioma: str | None = None, traducoes: dict[str, dict[str, str]] | None = None) -> dict:
+    if titulo is None and descricao is None and tags is None and idioma is None and not traducoes:
+        raise ToolError("Diga o que mudar: titulo, descricao, tags, idioma ou traducoes.")
     y = yt_escrita()
     v = y.video_para_editar(video_id)
     sn = _snippet_mantido(v["snippet"])
@@ -473,7 +505,44 @@ def editar_video(video_id: str, titulo: str | None = None, descricao: str | None
         sn["description"] = _descricao_ok(descricao)
     if tags is not None:
         sn["tags"] = _tags_ok(tags)
-    return _resposta(y.salvar_video(video_id, sn, _status_mantido(v["status"])), v["snippet"])
+    if idioma is not None:
+        sn["defaultLanguage"] = sn["defaultAudioLanguage"] = _idioma_ok(idioma)
+    loc = None
+    if traducoes:
+        original = sn.get("defaultLanguage")
+        if not original:
+            raise ToolError("Este vídeo não tem idioma original definido: passe também idioma (o do título de hoje).")
+        loc = {**(v.get("localizations") or {}), **_traducoes_ok(traducoes, original)}
+        if original in loc:  # o YouTube repete o original aqui: acompanha o título novo
+            loc[original] = {"title": sn["title"], "description": sn["description"]}
+    return _resposta(y.salvar_video(video_id, sn, _status_mantido(v["status"]), loc), v["snippet"])
+
+
+@mcp.tool(annotations=_ESCRITA, description=(
+    "TROCA a miniatura (capa) de um vídeo do canal por uma imagem de um LINK público: JPG ou PNG de até 2 MB, de preferência "
+    "1280x720. O YouTube só aceita se o canal tiver o telefone confirmado, e Shorts não usam miniatura própria. "
+    "Mostre a imagem ao usuário e confirme antes de chamar."))
+def trocar_miniatura(video_id: str, url: str) -> dict:
+    link = _link_direto(url)
+    _endereco_publico(link)
+    try:
+        with _baixador.open(urllib.request.Request(link, headers={"User-Agent": "Mozilla/5.0 (youtube-mcp)"}), timeout=60) as r:
+            img = r.read(2 * 1024 * 1024 + 1)
+    except urllib.error.URLError as e:
+        raise ToolError(f"Não consegui baixar a imagem: {getattr(e, 'code', None) or e.reason}. O link está aberto para todos?") from None
+    if len(img) > 2 * 1024 * 1024:
+        raise ToolError("A miniatura precisa ter até 2 MB.")
+    tipo = "image/jpeg" if img[:3] == b"\xff\xd8\xff" else "image/png" if img[:8] == b"\x89PNG\r\n\x1a\n" else None
+    if not tipo:
+        raise ToolError("O link não é uma imagem JPG ou PNG.")
+    p = _painel()
+    try:
+        p.google_escrita("POST", "thumbnails/set", {"videoId": video_id}, bruto=img, tipo=tipo,
+                         base="https://www.googleapis.com/upload/youtube/v3/")
+    except p.ErroHTTP as e:
+        raise ToolError(f"O YouTube não aceitou a miniatura: {e}") from None
+    p.registrar("Claude (conector)", "trocou miniatura", video_id)
+    return {"ok": True, "video_id": video_id, "studio": f"https://studio.youtube.com/video/{video_id}/edit"}
 
 
 # ---------------------------------------------------------------- envio de vídeo (altera o canal)
@@ -681,16 +750,23 @@ def _trabalho_envio(item: dict, url: str, caminho, cab: dict | None = None) -> N
     "no Drive da conta do canal; não precisa compartilhar) OU url (link público: Drive com 'Qualquer pessoa com o link', "
     "Dropbox ou link direto para o .mp4/.mov). O vídeo entra PRIVADO; com data_hora (AAAA-MM-DD HH:MM, Brasília, pelo "
     "menos 15 min no futuro) ele fica programado e vai ao ar sozinho. Título até 100 caracteres, descrição até 5000, "
-    "sem < ou >; tags é uma lista de textos. Usa a mesma fila e o mesmo limite diário do 'Enviar vídeo' do site. "
-    "Confirme com o usuário o arquivo, título, descrição, tags e data antes de chamar. "
+    "sem < ou >; tags é uma lista de textos. idioma é a língua do título e do áudio (en, pt-BR, es-419...); com ele dá para "
+    "passar traducoes = {\"es-419\": {\"titulo\": \"...\", \"descricao\": \"...\"}}, e o YouTube mostra o texto na língua de quem "
+    "assiste. Usa a mesma fila e o mesmo limite diário do 'Enviar vídeo' do site. "
+    "Confirme com o usuário o arquivo, título, descrição, tags, traduções e data antes de chamar. "
     "Se a resposta vier com situacao 'baixando' ou 'enviando', acompanhe com envios_recentes."))
 def enviar_video(titulo: str, drive_id: str | None = None, url: str | None = None, descricao: str = "",
-                 tags: list[str] | None = None, data_hora: str | None = None) -> dict:
+                 tags: list[str] | None = None, data_hora: str | None = None, idioma: str | None = None,
+                 traducoes: dict[str, dict[str, str]] | None = None) -> dict:
     if bool(drive_id) == bool(url):
         raise ToolError("Passe drive_id (arquivo do Drive) ou url (link público), um dos dois.")
     titulo = _titulo_ok(titulo)
     descricao = _descricao_ok(descricao or "")
     tags = _tags_ok(tags or [])
+    if traducoes and not idioma:
+        raise ToolError("Para usar traducoes, diga também o idioma original do título (idioma): o YouTube exige.")
+    idioma = _idioma_ok(idioma) if idioma else None
+    traducoes = _traducoes_ok(traducoes, idioma) if traducoes else None
     publicar = _data_hora(data_hora).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if data_hora else None
     p = _painel()
     if not p.upload_configurado():
@@ -719,7 +795,7 @@ def enviar_video(titulo: str, drive_id: str | None = None, url: str | None = Non
         nome_arq = urllib.parse.unquote(urllib.parse.urlparse(url).path.rsplit("/", 1)[-1])[:120] or "link"
     item = {"id": p.novo_id(), "autor": "Claude (conector)", "origem": "mcp", "criado_em": p.agora_iso(), "titulo": titulo,
             "descricao": descricao, "tags": tags, "publicar_em": publicar, "arquivo": nome_arq, "tamanho": 0,
-            "status": "baixando", "video_id": None}
+            "status": "baixando", "video_id": None, **({"idioma": idioma} if idioma else {}), **({"traducoes": traducoes} if traducoes else {})}
     pasta = p.DADOS / "envios-mcp"  # separada da do site: o site apaga envios/ quando reinicia
     pasta.mkdir(parents=True, exist_ok=True)
     caminho = pasta / f"{item['id']}.bin"

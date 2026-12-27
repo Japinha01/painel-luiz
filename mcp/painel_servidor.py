@@ -578,9 +578,15 @@ def enviar_para_youtube(item, caminho: Path, tipo: str):
         }
         if item.get("publicar_em"):
             meta["status"]["publishAt"] = item["publicar_em"]
+        partes = "snippet,status"
+        if item.get("idioma"):
+            meta["snippet"].update(defaultLanguage=item["idioma"], defaultAudioLanguage=item["idioma"])
+            if item.get("traducoes"):  # título e descrição que o YouTube mostra para quem usa outra língua
+                meta["localizations"] = item["traducoes"]
+                partes += ",localizations"
         tam = caminho.stat().st_size
         c = http.client.HTTPSConnection("www.googleapis.com", timeout=600)
-        c.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+        c.request("POST", f"/upload/youtube/v3/videos?uploadType=resumable&part={partes}",
                   body=json.dumps(meta).encode(), headers={
                       "Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8",
                       "X-Upload-Content-Length": str(tam), "X-Upload-Content-Type": tipo})
