@@ -95,6 +95,8 @@ Ver os vídeos programados já funciona com a autorização de leitura. A aba Co
 
 “Apagar” um comentário de outra pessoa o rejeita na moderação (ele some do vídeo); um comentário do próprio canal é apagado de vez.
 
+> 👶 **Canal infantil:** marque o canal como "feito para crianças" no YouTube Studio (Configurações > Canal > Configurações avançadas > Público). Todo vídeo enviado pelo site ou pelo Claude copia a marca do canal; se o Google não responder na hora de conferir, o envio dá erro em vez de sair com a marca errada.
+
 > ⚠️ Enquanto o projeto do Google Cloud não passar pela auditoria do YouTube, os vídeos enviados pela API podem ficar travados como **privados**, mesmo com data de publicação. Teste com um vídeo antes de confiar no agendamento e confira no Studio.
 
 ---

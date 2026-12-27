@@ -126,11 +126,12 @@ def _titulos(ids: list[str]) -> dict[str, dict]:
     return out
 
 
-@mcp.tool(description="Dados gerais do canal: nome, data de criação, inscritos, views totais e número de vídeos.")
+@mcp.tool(description="Dados gerais do canal: nome, data de criação, inscritos, views totais, número de vídeos e se o canal está marcado como feito para crianças.")
 def canal_resumo() -> dict:
     c = yt().canal()
-    s = c["statistics"]
-    return {"canal": c["snippet"]["title"], "id": c["id"], "criado_em": c["snippet"].get("publishedAt", "")[:10], "inscritos": int(s.get("subscriberCount", 0)),
+    s, st = c["statistics"], c.get("status") or {}
+    return {"feito_para_criancas": bool(st.get("selfDeclaredMadeForKids", st.get("madeForKids", False))),
+            "canal": c["snippet"]["title"], "id": c["id"], "criado_em": c["snippet"].get("publishedAt", "")[:10], "inscritos": int(s.get("subscriberCount", 0)),
             "views_totais": int(s.get("viewCount", 0)), "videos": int(s.get("videoCount", 0))}
 
 
@@ -147,7 +148,7 @@ def _agendado(v: dict) -> str | None:
     return None
 
 
-@mcp.tool(description="Lista os vídeos mais recentes com views, curtidas, comentários, duração, se parece Short (≤ 3 min), visibilidade (public/unlisted/private) e, se estiver programado, a data em que vai ao ar.")
+@mcp.tool(description="Lista os vídeos mais recentes com views, curtidas, comentários, duração, se parece Short (≤ 3 min), visibilidade (public/unlisted/private), se é feito para crianças e, se estiver programado, a data em que vai ao ar.")
 def listar_videos(limite: int = 30) -> list[dict]:
     limite = max(1, min(limite, 200))
     out = []
@@ -156,7 +157,8 @@ def listar_videos(limite: int = 30) -> list[dict]:
         out.append({"id": v["id"], "titulo": v["snippet"]["title"], "publicado": v["snippet"]["publishedAt"][:10],
                     "duracao_s": seg, "short": seg <= 180, "views": int(st.get("viewCount", 0)),
                     "curtidas": int(st.get("likeCount", 0)), "comentarios": int(st.get("commentCount", 0)),
-                    "visibilidade": v.get("status", {}).get("privacyStatus", "public"), "agendado_para": _agendado(v)})
+                    "visibilidade": v.get("status", {}).get("privacyStatus", "public"), "agendado_para": _agendado(v),
+                    "feito_para_criancas": bool((v.get("status") or {}).get("madeForKids", False))})
     return out
 
 
@@ -378,7 +380,7 @@ _ESCRITA = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotent
 
 
 def _status_mantido(st: dict) -> dict:
-    novo = {"privacyStatus": st.get("privacyStatus"), "selfDeclaredMadeForKids": st.get("selfDeclaredMadeForKids", False)}
+    novo = {"privacyStatus": st.get("privacyStatus"), "selfDeclaredMadeForKids": st.get("selfDeclaredMadeForKids", st.get("madeForKids", False))}
     for k in ("embeddable", "license", "publicStatsViewable", "publishAt"):
         if k in st:
             novo[k] = st[k]

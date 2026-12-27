@@ -59,6 +59,61 @@ class SessaoDoPainel(unittest.TestCase):
         self.assertFalse(ps._confere_hash("abc12345", "pbkdf2$xx$yy"))
 
 
+class MarcaFeitoParaCriancas(unittest.TestCase):
+    """O vídeo enviado tem que levar a mesma marca do canal: no YouTube, a do vídeo vale mais que a do canal."""
+
+    def _enviar(self, status_canal):
+        import http.client
+        from unittest import mock
+        enviados = []
+
+        class Resposta:
+            status = 200
+            def __init__(self, corpo=b"{}", local=None): self._c, self._l = corpo, local
+            def read(self): return self._c
+            def getheader(self, _): return self._l
+
+        class Conexao:
+            def __init__(self, *a, **k): self.put = False
+            def request(self, metodo, caminho, body=None, headers=None):
+                self.put = metodo == "PUT"
+                if not self.put: enviados.append(json.loads(body))
+            def getresponse(self):
+                return Resposta(b'{"id": "abc123"}') if self.put else Resposta(local="https://www.googleapis.com/upload/x?y=1")
+            def close(self): pass
+
+        arq = Path(tempfile.mkstemp(suffix=".bin")[1]); arq.write_bytes(b"0" * 10)
+        yt = ps.ferr.YouTube(refresh_token="t")
+        canal = {"id": "c", "snippet": {"title": "x"}, "statistics": {}, "status": status_canal}
+        item = {"id": "i1", "titulo": "t", "descricao": "", "tags": []}
+        with mock.patch.object(ps, "_token_upload", return_value="tok"), mock.patch.object(ps.ferr, "yt", return_value=yt), \
+                mock.patch.object(yt, "canal", return_value=canal), \
+                mock.patch.object(http.client, "HTTPSConnection", Conexao), mock.patch.object(ps, "_marcar"):
+            ps.enviar_para_youtube(item, arq, "video/mp4")
+        return enviados
+
+    def test_canal_infantil_envia_video_infantil(self):
+        env = self._enviar({"selfDeclaredMadeForKids": True, "madeForKids": True})
+        self.assertIs(env[0]["status"]["selfDeclaredMadeForKids"], True)
+
+    def test_canal_comum_continua_igual(self):
+        for st in ({"selfDeclaredMadeForKids": False, "madeForKids": False}, {}):
+            env = self._enviar(st)
+            self.assertIs(env[0]["status"]["selfDeclaredMadeForKids"], False)
+
+    def test_sem_resposta_do_google_nao_envia(self):
+        from unittest import mock
+        arq = Path(tempfile.mkstemp(suffix=".bin")[1])
+        with mock.patch.object(ps, "_token_upload", return_value="tok"), mock.patch.object(ps, "_marcar") as marcar, \
+                mock.patch.object(ps.ferr, "yt", side_effect=RuntimeError("sem conexão")), \
+                mock.patch("http.client.HTTPSConnection", side_effect=AssertionError("não devia enviar")):
+            ps.enviar_para_youtube({"id": "i2", "titulo": "t", "descricao": "", "tags": []}, arq, "video/mp4")
+        self.assertEqual(marcar.call_args.kwargs["status"], "erro")
+
+    def test_editar_nao_tira_a_marca(self):
+        self.assertIs(ps.ferr._status_mantido({"privacyStatus": "private", "madeForKids": True})["selfDeclaredMadeForKids"], True)
+
+
 class PasseDaAgencia(unittest.TestCase):
     def _passe(self, **mudar):
         corpo = {"n": "Ana", "e": int(time.time()) + 60, "r": os.urandom(8).hex(), "ro": False, "ag": {"n": "Ag", "u": "https://ag.ex.com/", "c": []}}

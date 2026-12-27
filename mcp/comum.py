@@ -137,10 +137,16 @@ class YouTube:
 
     # ---------- Data API ----------
     def canal(self) -> dict:
-        d = self._get(f"{DATA_API}/channels", {"part": "snippet,statistics,contentDetails", "mine": "true"})
+        d = self._get(f"{DATA_API}/channels", {"part": "snippet,statistics,contentDetails,status", "mine": "true"})
         if not d.get("items"):
             raise ToolError("Nenhum canal nesta conta Google.")
         return d["items"][0]
+
+    def feito_para_criancas(self) -> bool:
+        """True se o canal está marcado como "feito para crianças" no Studio (Configurações > Canal > Configurações avançadas).
+        Quem envia vídeo precisa repetir essa marca: no YouTube, a do vídeo vale mais que a do canal."""
+        st = self.canal().get("status") or {}
+        return bool(st.get("selfDeclaredMadeForKids", st.get("madeForKids", False)))
 
     def videos_recentes(self, limite: int = 50) -> list[dict]:
         uploads = self.canal()["contentDetails"]["relatedPlaylists"]["uploads"]
