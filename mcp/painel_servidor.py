@@ -571,9 +571,10 @@ def _marcar(id_, **campos):
 def enviar_para_youtube(item, caminho: Path, tipo: str):
     try:
         tok = _token_upload()
+        infantil = ferr.yt().feito_para_criancas()  # se o Google não responder, o envio falha em vez de ir com a marca errada
         meta = {
             "snippet": {"title": item["titulo"], "description": item["descricao"], "tags": item["tags"], "categoryId": "27"},
-            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": False},
+            "status": {"privacyStatus": "private", "selfDeclaredMadeForKids": infantil},
         }
         if item.get("publicar_em"):
             meta["status"]["publishAt"] = item["publicar_em"]
@@ -1508,7 +1509,7 @@ class Painel(BaseHTTPRequestHandler):
                 if sn.get(k):
                     novo_sn[k] = sn[k]
             novo_st = {"privacyStatus": "private" if vis == "agendado" else vis,
-                       "selfDeclaredMadeForKids": st.get("selfDeclaredMadeForKids", False)}
+                       "selfDeclaredMadeForKids": st.get("selfDeclaredMadeForKids", st.get("madeForKids", False))}
             for k in ("embeddable", "license", "publicStatsViewable"):
                 if k in st:
                     novo_st[k] = st[k]
