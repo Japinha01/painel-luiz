@@ -249,11 +249,12 @@ No `atualizar`, cada canal é parado por alguns segundos enquanto os arquivos de
 | `comentarios_recentes` | Comentários mais recentes (do canal ou de um vídeo), com respostas e se o canal já respondeu |
 | `perfil_do_publico` | Idade, gênero, países, cidades (com estado), aparelhos, onde assistem, termos de busca |
 | `agendar_video` | **Altera o canal:** programa um vídeo privado para ir ao ar numa data e hora de Brasília |
-| `editar_video` | **Altera o canal:** muda título, descrição e/ou tags de um vídeo |
+| `editar_video` | **Altera o canal:** muda título, descrição, tags, idioma e/ou títulos traduzidos de um vídeo |
+| `trocar_miniatura` | **Altera o canal:** troca a miniatura de um vídeo por uma imagem JPG ou PNG (até 2 MB) de um link público |
 | `ig_resumo`, `ig_posts`, `ig_metricas`, `ig_publico`, `ig_comentarios` | Instagram: conta, posts com alcance/salvamentos/compartilhamentos, métricas do período, público e comentários |
 | `ig_responder_comentario`, `ig_ocultar_comentario`, `ig_apagar_comentario` | **Alteram o Instagram:** responder, ocultar/mostrar e apagar comentários |
 | `videos_no_drive` | Lista os vídeos de uma pasta do Google Drive da conta do canal (nome, tamanho, duração, se parece Short) |
-| `enviar_video` | **Altera o canal:** sobe um vídeo novo de um arquivo do Drive da conta do canal (`drive_id`, sem precisar compartilhar) ou de um **link** público (Drive, Dropbox ou link direto). Entra privado ou programado. Usa a mesma fila e o mesmo limite diário do "Enviar vídeo" do site |
+| `enviar_video` | **Altera o canal:** sobe um vídeo novo de um arquivo do Drive da conta do canal (`drive_id`, sem precisar compartilhar) ou de um **link** público (Drive, Dropbox ou link direto). Entra privado ou programado. Aceita `idioma` e `traducoes` (título e descrição em outras línguas, que o YouTube mostra conforme quem assiste). Usa a mesma fila e o mesmo limite diário do "Enviar vídeo" do site |
 | `envios_recentes` | Últimos envios (site e Claude), com situação, link do Studio e quantos envios ainda cabem hoje |
 | `metricas_diarias` | Views, minutos, duração média, inscritos +/−, curtidas, compart. por dia |
 | `metricas_por_video` | Tudo por vídeo no período, incluindo % média assistida |

@@ -126,14 +126,17 @@ class YouTube:
         return _abrir(req)
 
     def video_para_editar(self, video_id: str) -> dict:
-        d = self._get(f"{DATA_API}/videos", {"part": "snippet,status", "id": video_id})
+        d = self._get(f"{DATA_API}/videos", {"part": "snippet,status,localizations", "id": video_id})
         if not d.get("items"):
             raise ToolError(f"Vídeo {video_id} não encontrado neste canal.")
         return d["items"][0]
 
-    def salvar_video(self, video_id: str, snippet: dict, status: dict) -> dict:
-        return self._enviar("PUT", f"{DATA_API}/videos", {"part": "snippet,status"},
-                            {"id": video_id, "snippet": snippet, "status": status})
+    def salvar_video(self, video_id: str, snippet: dict, status: dict, traducoes: dict | None = None) -> dict:
+        """traducoes = "localizations" do YouTube, o conjunto inteiro. None não mexe nas que o vídeo já tem."""
+        partes, corpo = "snippet,status", {"id": video_id, "snippet": snippet, "status": status}
+        if traducoes is not None:
+            partes, corpo["localizations"] = partes + ",localizations", traducoes
+        return self._enviar("PUT", f"{DATA_API}/videos", {"part": partes}, corpo)
 
     # ---------- Data API ----------
     def canal(self) -> dict:

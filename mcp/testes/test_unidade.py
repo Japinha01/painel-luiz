@@ -59,10 +59,10 @@ class SessaoDoPainel(unittest.TestCase):
         self.assertFalse(ps._confere_hash("abc12345", "pbkdf2$xx$yy"))
 
 
-class MarcaFeitoParaCriancas(unittest.TestCase):
-    """O vídeo enviado tem que levar a mesma marca do canal: no YouTube, a do vídeo vale mais que a do canal."""
+class EnvioFalso:
+    """Manda um vídeo sem falar com o Google e devolve o que teria ido."""
 
-    def _enviar(self, status_canal):
+    def _enviar(self, status_canal, **extra):
         import http.client
         from unittest import mock
         enviados = []
@@ -77,7 +77,7 @@ class MarcaFeitoParaCriancas(unittest.TestCase):
             def __init__(self, *a, **k): self.put = False
             def request(self, metodo, caminho, body=None, headers=None):
                 self.put = metodo == "PUT"
-                if not self.put: enviados.append(json.loads(body))
+                if not self.put: enviados.append({**json.loads(body), "_caminho": caminho})
             def getresponse(self):
                 return Resposta(b'{"id": "abc123"}') if self.put else Resposta(local="https://www.googleapis.com/upload/x?y=1")
             def close(self): pass
@@ -85,12 +85,16 @@ class MarcaFeitoParaCriancas(unittest.TestCase):
         arq = Path(tempfile.mkstemp(suffix=".bin")[1]); arq.write_bytes(b"0" * 10)
         yt = ps.ferr.YouTube(refresh_token="t")
         canal = {"id": "c", "snippet": {"title": "x"}, "statistics": {}, "status": status_canal}
-        item = {"id": "i1", "titulo": "t", "descricao": "", "tags": []}
+        item = {"id": "i1", "titulo": "t", "descricao": "", "tags": [], **extra}
         with mock.patch.object(ps, "_token_upload", return_value="tok"), mock.patch.object(ps.ferr, "yt", return_value=yt), \
                 mock.patch.object(yt, "canal", return_value=canal), \
                 mock.patch.object(http.client, "HTTPSConnection", Conexao), mock.patch.object(ps, "_marcar"):
             ps.enviar_para_youtube(item, arq, "video/mp4")
         return enviados
+
+
+class MarcaFeitoParaCriancas(EnvioFalso, unittest.TestCase):
+    """O vídeo enviado tem que levar a mesma marca do canal: no YouTube, a do vídeo vale mais que a do canal."""
 
     def test_canal_infantil_envia_video_infantil(self):
         env = self._enviar({"selfDeclaredMadeForKids": True, "madeForKids": True})
@@ -112,6 +116,77 @@ class MarcaFeitoParaCriancas(unittest.TestCase):
 
     def test_editar_nao_tira_a_marca(self):
         self.assertIs(ps.ferr._status_mantido({"privacyStatus": "private", "madeForKids": True})["selfDeclaredMadeForKids"], True)
+
+
+class TitulosEmVariasLinguas(EnvioFalso, unittest.TestCase):
+    """Um vídeo só, com título e descrição na língua de quem assiste ("localizations" do YouTube)."""
+
+    def test_envio_leva_as_traducoes(self):
+        tr = ps.ferr._traducoes_ok({"pt-br": {"titulo": "Escovar os dentes", "descricao": "oi"}, "es-419": {"titulo": "Cepillarse"}}, "en")
+        env = self._enviar({}, idioma="en", traducoes=tr)[0]
+        self.assertIn("part=snippet,status,localizations", env["_caminho"])
+        self.assertEqual((env["snippet"]["defaultLanguage"], env["snippet"]["defaultAudioLanguage"]), ("en", "en"))
+        self.assertEqual(env["localizations"], {"pt-BR": {"title": "Escovar os dentes", "description": "oi"},
+                                                "es-419": {"title": "Cepillarse", "description": ""}})
+
+    def test_envio_sem_idioma_continua_igual(self):
+        env = self._enviar({})[0]
+        self.assertTrue(env["_caminho"].endswith("part=snippet,status"))
+        self.assertNotIn("localizations", env)
+        self.assertNotIn("defaultLanguage", env["snippet"])
+
+    def test_regras_das_traducoes(self):
+        ok, erro = ps.ferr._traducoes_ok, ps.ferr.ToolError
+        for ruim in ({"en": {"titulo": "igual ao original"}}, {"espanhol": {"titulo": "x"}}, {"es": {}}, {"es": {"titulo": "x" * 101}},
+                     {"es": {"titulo": "a < b"}}):
+            with self.assertRaises(erro):
+                ok(ruim, "en")
+        self.assertEqual([ps.ferr._idioma_ok(i) for i in ("PT-br", "es_419", "zh-hans", "tr")], ["pt-BR", "es-419", "zh-Hans", "tr"])
+
+    def _editar(self, video, **mudancas):
+        from unittest import mock
+        yt, salvos = ps.ferr.YouTube(refresh_token="t"), []
+        def envia(metodo, url, params, corpo):
+            salvos.append((params["part"], corpo))
+            return corpo
+        with mock.patch.object(ps.ferr, "yt_escrita", return_value=yt), mock.patch.object(yt, "video_para_editar", return_value=video), \
+                mock.patch.object(yt, "_enviar", side_effect=envia):
+            r = ps.ferr.editar_video("v1", **mudancas)
+        return salvos[0], r
+
+    def test_editar_soma_linguas_e_acompanha_o_titulo_novo(self):
+        video = {"snippet": {"title": "Old", "description": "d", "defaultLanguage": "en", "categoryId": "27"}, "status": {"privacyStatus": "private"},
+                 "localizations": {"en": {"title": "Old", "description": "d"}, "fr": {"title": "Vieux", "description": ""}}}
+        (partes, corpo), r = self._editar(video, titulo="New", traducoes={"es": {"titulo": "Nuevo"}})
+        self.assertEqual(partes, "snippet,status,localizations")
+        self.assertEqual({k: v["title"] for k, v in corpo["localizations"].items()}, {"en": "New", "fr": "Vieux", "es": "Nuevo"})
+        self.assertEqual(r["titulos_traduzidos"], {"fr": "Vieux", "es": "Nuevo"})
+
+    def test_editar_so_o_titulo_nao_mexe_nas_traducoes(self):
+        video = {"snippet": {"title": "Old", "categoryId": "27"}, "status": {"privacyStatus": "private"}, "localizations": {}}
+        (partes, corpo), _ = self._editar(video, titulo="New")
+        self.assertEqual(partes, "snippet,status")
+        self.assertNotIn("localizations", corpo)
+
+    def test_traduzir_video_sem_idioma_pede_o_idioma(self):
+        with self.assertRaises(ps.ferr.ToolError):
+            self._editar({"snippet": {"title": "Old"}, "status": {}}, traducoes={"es": {"titulo": "x"}})
+
+    def test_miniatura_so_aceita_imagem_de_ate_2mb(self):
+        import io
+        from unittest import mock
+        f = ps.ferr
+        for corpo, vale in ((b"\xff\xd8\xff" + b"0" * 50, True), (b"\x89PNG\r\n\x1a\n" + b"0" * 50, True), (b"<html>", False),
+                            (b"\xff\xd8\xff" + b"0" * (2 * 1024 * 1024), False)):
+            with mock.patch.object(f, "_endereco_publico"), mock.patch.object(f._baixador, "open", return_value=io.BytesIO(corpo)), \
+                    mock.patch.object(ps, "google_escrita") as grava, mock.patch.object(ps, "registrar"), mock.patch.object(f, "_painel", return_value=ps):
+                if vale:
+                    self.assertTrue(f.trocar_miniatura("v1", "https://exemplo.com/a.jpg")["ok"])
+                    self.assertEqual(grava.call_args.args[:2], ("POST", "thumbnails/set"))
+                else:
+                    with self.assertRaises(f.ToolError):
+                        f.trocar_miniatura("v1", "https://exemplo.com/a.jpg")
+                    grava.assert_not_called()
 
 
 class PasseDaAgencia(unittest.TestCase):
